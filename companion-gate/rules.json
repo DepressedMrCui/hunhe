@@ -1,0 +1,23 @@
+{
+  "maxChars": 800,
+  "rules": [
+    { "feature":"calendar.guide", "enabled":true, "phrases":[["待办"],["代办"],["约定"],["日历"],["计划"],["打卡"]],
+      "exclude":["不用查","别查","不要查"] },
+    {
+      "feature": "schedule.preview",
+      "enabled": true,
+      "phrases": [
+        ["测试日程"],
+        ["日程"],
+        ["现在", "干嘛"],
+        ["现在", "在做什么"],
+        ["明天", "几点", "出门"],
+        ["明天", "什么安排"]
+      ],
+      "exclude": ["不用查", "别查", "不要查", "不想知道", "不用告诉", "取消日程"]
+    },
+    { "feature":"life.mood", "enabled":true, "phrases":[["精力"],["心情"],["精神怎么样"]], "exclude":["别查","不用查"] },
+    { "feature":"whale.recent", "enabled":true, "phrases":[["最近","做过"],["上次","探针"],["最近","日记"]], "exclude":["不用查","别查"] },
+    { "feature":"whale.search", "enabled":true, "always":true, "exclude":["不用查","别查","不要回忆"] }
+  ]
+}

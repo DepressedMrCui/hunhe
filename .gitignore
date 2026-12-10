@@ -1,0 +1,50 @@
+# ── 依赖 ─────────────────────────────────────────────
+node_modules/
+.pnpm-store/
+
+# ── 运行态数据（含会话、聊天记录、令牌，任何情况下都不提交）──
+state/
+**/state/
+# 例外：data/whale/state 是随包数据（空识海种子），必须提交，
+# 否则新装用户的记忆页会报「无法读取该记忆库」。
+!companion-gate/data/whale/state/
+*.jsonl
+!config/*.jsonl
+billing/
+backups/
+*.bak-*
+*.bak.*
+*.tmp
+
+# ── 本机配置与凭据 ───────────────────────────────────
+bridge/config.json
+tts/豆包API.txt
+tts/*.env
+.env
+.env.*
+*.pem
+*.key
+credentials.json
+
+# ── 日志 ────────────────────────────────────────────
+*.log
+npm-debug.log*
+pnpm-debug.log*
+
+# ── 本地 DSH 环境 ────────────────────────────────────
+.dsh/
+_dshhome/
+
+# ── 编辑器 / 系统 ────────────────────────────────────
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# ── 打出来的发行物 ────────────────────────────────────
+dist/
+release/
+*.tgz
+*.zip
+!docs/**/*.zip

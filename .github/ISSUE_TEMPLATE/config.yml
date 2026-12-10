@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: 安全漏洞（私密报告）
+    url: https://github.com/DepressedMrCui/hunhe/security/advisories/new
+    about: 不要公开披露漏洞。请用仓库 Security 页的私密报告。
+  - name: 安装与常见错误
+    url: https://github.com/DepressedMrCui/hunhe/blob/main/安装说明.md
+    about: 解压、路径、端口、SnowLuma 连接等安装问题先看这里。
+  - name: 讨论 / 用法提问
+    url: https://github.com/DepressedMrCui/hunhe/discussions
+    about: 不确定是不是 bug、想聊用法，去 Discussions。

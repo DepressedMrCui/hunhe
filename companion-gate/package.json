@@ -1,0 +1,54 @@
+{
+  "name": "companion-gate",
+  "version": "0.1.1",
+  "private": false,
+  "description": "DSH 的 QQ 陪伴插件：人格卡、分层记忆、日程、主动行动与语音。",
+  "author": "Depressed Mr. Cui (@DepressedMrCui)",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/DepressedMrCui/hunhe.git"
+  },
+  "bugs": {
+    "url": "https://github.com/DepressedMrCui/hunhe/issues"
+  },
+  "homepage": "https://github.com/DepressedMrCui/hunhe#readme",
+  "type": "module",
+  "main": "./host/dsh.js",
+  "exports": {
+    ".": "./host/dsh.js",
+    "./client": "./client/index.js",
+    "./qq-tool-restrict.mjs": "./qq-tool-restrict.mjs"
+  },
+  "files": [
+    "cordis.patch.yml",
+    "host",
+    "core",
+    "client",
+    "features",
+    "providers",
+    "data/actions.json",
+    "data/capabilities.json",
+    "data/daytype-decay.json",
+    "data/life.json",
+    "data/probe.json",
+    "data/qq-chat-v2.preset.json",
+    "data/whale",
+    "探针第一轮提示词模板.txt",
+    "rules.json"
+  ],
+  "dsh": {
+    "client": {
+      "platform": "web",
+      "inject": []
+    },
+    "bundle": {
+      "patch": [
+        "./cordis.patch.yml"
+      ]
+    }
+  },
+  "engines": {
+    "node": ">=22.13"
+  },
+  "license": "MPL-2.0"
+}

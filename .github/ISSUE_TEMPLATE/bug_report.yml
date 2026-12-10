@@ -1,0 +1,80 @@
+name: Bug 报告
+description: 报告可复现的问题
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢反馈。提交前请确认：
+        - 已读 [安装说明.md](../blob/main/安装说明.md) 的"常见错误"一节；
+        - 已把 `QQ号`、`群号`、`B 站 UID`、`cookie`、`令牌`、聊天记录 **脱敏**。
+        安全漏洞请不要走这里，见 [SECURITY.md](../blob/main/SECURITY.md)。
+
+  - type: input
+    id: version
+    attributes:
+      label: 魂核版本
+      description: 发行包名或 `git describe --tags`
+      placeholder: 0.1.0
+    validations:
+      required: true
+
+  - type: input
+    id: env
+    attributes:
+      label: 环境
+      description: Windows 版本 / Node 版本 / DSH 版本 / 是否用了 SnowLuma 附件
+      placeholder: Win11 24H2 · Node 22.13 · DSH 0.2.2-rc.5 · SnowLuma 2.4.2
+    validations:
+      required: true
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: 涉及模块
+      multiple: true
+      options:
+        - companion-gate（插件 / 面板）
+        - bridge（QQ 桥）
+        - tts（语音）
+        - B 站能力
+        - 配置 / 安装
+        - 不确定
+
+  - type: textarea
+    id: what
+    attributes:
+      label: 发生了什么
+      description: 预期 vs 实际
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤
+      placeholder: |
+        1. ...
+        2. ...
+        3. ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: 相关日志
+      description: 已脱敏的 `bridge/state/bridge.log` 片段、面板报错截图
+      render: text
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: confirm
+    attributes:
+      label: 确认
+      options:
+        - label: 我已脱敏所有账号、凭据、聊天内容
+          required: true
+        - label: 我确认这不是安全漏洞（安全漏洞走私密报告）
+          required: true

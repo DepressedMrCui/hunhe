@@ -1,0 +1,257 @@
+{
+  "_comment": "数值经济行动表（主人定稿）。单位：心情/精力都是 0–100 整数点；energy 原表 -0.05/-0.1 已换算成 -5/-10，2026-12-05 社交统一降到 -3。改本文件后下一条消息生效（mtime 缓存，不需要重启）。",
+  "revision": 3,
+  "unit": "0-100 整数点",
+  "reset": "次日 00:00",
+  "slotMinutes": 60,
+  "slotNote": "经济决策节拍：同一会话每 60 分钟最多开一次经济菜单（与交流 CD 同频，按定稿表每日 16 项/16 个醒着小时校准）。改成 0 = 每个心跳都可选。",
+  "energyFloor": 10,
+  "energyFloorNote": "精力低于本值时，除 always:true 的 idle 外全部行动从候选消失（只剩休息/等待）。",
+  "actions": [
+    {
+      "id": "selfie.owner",
+      "label": "给主人发自拍",
+      "short": "自拍主",
+      "group": "社交",
+      "audience": "owner",
+      "limit": 2,
+      "mood": 5,
+      "energy": -2,
+      "minEnergy": 15
+    },
+    {
+      "id": "selfie.group",
+      "label": "给群友发自拍",
+      "short": "自拍群",
+      "group": "社交",
+      "audience": "group",
+      "limit": 1,
+      "mood": 5,
+      "energy": -2,
+      "minEnergy": 15
+    },
+    {
+      "id": "talk.owner",
+      "label": "找主人唠两句",
+      "short": "唠主",
+      "group": "社交",
+      "audience": "owner",
+      "limit": 18,
+      "mood": 5,
+      "energy": -2,
+      "minEnergy": 15,
+      "slotGroup": "talk",
+      "slotLimit": 6
+    },
+    {
+      "id": "talk.group",
+      "label": "群里唠两句",
+      "short": "唠群",
+      "group": "社交",
+      "audience": "group",
+      "limit": 18,
+      "mood": 5,
+      "energy": -2,
+      "minEnergy": 15,
+      "slotGroup": "talk",
+      "slotLimit": 6
+    },
+    {
+      "id": "sing.owner",
+      "label": "唱歌给主人",
+      "short": "唱主",
+      "group": "社交",
+      "audience": "owner",
+      "limit": 2,
+      "mood": 5,
+      "energy": -2,
+      "minEnergy": 15
+    },
+    {
+      "id": "sing.group",
+      "label": "唱歌给群友",
+      "short": "唱群",
+      "group": "社交",
+      "audience": "group",
+      "limit": 1,
+      "mood": 5,
+      "energy": -2,
+      "minEnergy": 15
+    },
+    {
+      "id": "meal.breakfast",
+      "label": "吃早餐",
+      "short": "早餐",
+      "group": "餐点",
+      "audience": "self",
+      "limit": 1,
+      "mood": 2,
+      "energy": 5,
+      "minEnergy": 0,
+      "window": [
+        "07:00",
+        "09:30"
+      ]
+    },
+    {
+      "id": "meal.lunch",
+      "label": "吃午饭",
+      "short": "午饭",
+      "group": "餐点",
+      "audience": "self",
+      "limit": 1,
+      "mood": 5,
+      "energy": 10,
+      "minEnergy": 0,
+      "window": [
+        "11:30",
+        "13:30"
+      ]
+    },
+    {
+      "id": "meal.dinner",
+      "label": "吃晚饭",
+      "short": "晚饭",
+      "group": "餐点",
+      "audience": "self",
+      "limit": 1,
+      "mood": 5,
+      "energy": 10,
+      "minEnergy": 0,
+      "window": [
+        "17:30",
+        "20:00"
+      ]
+    },
+    {
+      "id": "rest.short",
+      "label": "摸鱼小憩",
+      "short": "小憩",
+      "group": "休息",
+      "audience": "self",
+      "limit": 3,
+      "mood": 1,
+      "energy": 3,
+      "minEnergy": 0
+    },
+    {
+      "id": "comfort.owner",
+      "label": "找主人诉苦",
+      "short": "诉苦",
+      "group": "求助",
+      "audience": "owner",
+      "limit": 3,
+      "mood": 5,
+      "energy": 0,
+      "minEnergy": 0,
+      "maxMood": 39,
+      "emergency": true
+    },
+    {
+      "id": "comfort.group",
+      "label": "找群友诉苦",
+      "short": "诉苦群",
+      "group": "求助",
+      "audience": "group",
+      "limit": 3,
+      "mood": 5,
+      "energy": 0,
+      "minEnergy": 0,
+      "maxMood": 39,
+      "emergency": true
+    },
+    {
+      "id": "snack.owner",
+      "label": "垫一口再跟主人说",
+      "short": "垫口",
+      "group": "求助",
+      "audience": "owner",
+      "limit": 3,
+      "mood": 1,
+      "energy": 5,
+      "minEnergy": 0,
+      "maxEnergy": 39,
+      "emergency": true
+    },
+    {
+      "id": "idle",
+      "label": "不选择任何行动",
+      "short": "闲",
+      "group": "闲",
+      "audience": "self",
+      "limit": 99,
+      "mood": 1,
+      "energy": 1,
+      "minEnergy": 0,
+      "always": true
+    },
+    {
+      "id": "voice.owner",
+      "label": "发语音找主人",
+      "short": "语音主",
+      "group": "社交",
+      "audience": "owner",
+      "limit": 6,
+      "mood": 4,
+      "energy": -2,
+      "minEnergy": 15,
+      "slotLimits": {
+        "morning": 2,
+        "afternoon": 2,
+        "evening": 2
+      },
+      "hourlyLimit": 1
+    },
+    {
+      "id": "voice.group",
+      "label": "发语音找群友",
+      "short": "语音群",
+      "group": "社交",
+      "audience": "group",
+      "limit": 4,
+      "mood": 4,
+      "energy": -2,
+      "minEnergy": 15,
+      "slotLimits": {
+        "morning": 1,
+        "afternoon": 2,
+        "evening": 1
+      },
+      "hourlyLimit": 1
+    },
+    {
+      "id": "snack.buy",
+      "label": "买点零食垫垫",
+      "short": "零食",
+      "group": "补给",
+      "audience": "owner",
+      "limit": 2,
+      "mood": 1,
+      "energy": 5,
+      "minEnergy": 0
+    }
+  ],
+  "placeholders": {
+    "_comment": "占位：只留字段，不进候选、不参与结算；接入道具/12区插件后再补 limit/mood/energy 与条件。",
+    "money": {
+      "label": "鲸元卷",
+      "implemented": false,
+      "note": "货币字段，等道具账本接入"
+    },
+    "relief": {
+      "label": "要救济",
+      "implemented": false,
+      "note": "关系/道具联动，等 12 区插件接入"
+    },
+    "coffee": {
+      "label": "喝咖啡",
+      "implemented": false,
+      "note": "道具类行动，等道具账本接入"
+    },
+    "snack": {
+      "label": "吃点零食",
+      "implemented": false,
+      "note": "道具类行动，等道具账本接入"
+    }
+  }
+}

@@ -1,0 +1,29 @@
+- insert:
+    - id: companion-gate
+      name: companion-gate
+      config:
+        # 必填：绑定到 conversationKey 的 DSH 主会话 ID。
+        testSessionId: ""
+        # 必填：private:QQ号 或 group:群号。
+        conversationKey: ""
+        # 你的角色 id；留空由角色系统决定。
+        roleId: ""
+        # 必填：本包里的 bridge 目录绝对路径。
+        surfcoreRoot: "<魂核目录>/bridge"
+        # DSH 工作区；首次自动建会话会用到。
+        workspacePath: "<你的工作区路径>"
+        stateWrites: true
+        creation: true
+        probe:
+          enabled: true
+          gameMode: false
+        # 原生发送读取桥的 SnowLuma 配置；不填时再走插件自己的回退路径。
+        qq:
+          configPath: "<魂核目录>/bridge/config.json"
+        voice:
+          enabled: false
+          engine: doubao
+          doubaoUrl: "http://127.0.0.1:8768"
+          doubaoShim: "<魂核目录>/tts/tts-shim.mjs"
+          doubaoRate: -20
+          maxChars: 120

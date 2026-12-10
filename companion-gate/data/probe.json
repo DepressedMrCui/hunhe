@@ -1,0 +1,96 @@
+{
+  "graceMs": 180000,
+  "periodMs": 900000,
+  "pollMs": 15000,
+  "timeoutMs": 30000,
+  "replyTimeoutMs": 90000,
+  "turnStartMs": 5000,
+  "groupActiveMs": 600000,
+  "maxChars": 950,
+  "actionMaxSteps": 8,
+  "actionSessionId": "",
+  "actionPersonaFile": "",
+  "restPeriods": [
+    1,
+    2,
+    3
+  ],
+  "identity": "小鲸鱼，喜欢读书和音乐，重视已经答应的事。",
+  "identityEnabled": true,
+  "multipliers": {
+    "gain": 1,
+    "loss": 1
+  },
+  "creation": {
+    "imagePerDay": 1,
+    "_comment": "探针 create.image 每天最多几张（原来的创作模块自主创作设置已停用）"
+  },
+  "caps": {
+    "identity": 200,
+    "schedule": 100,
+    "mood": 80,
+    "recent": 200,
+    "previous": 120,
+    "actions": 200,
+    "silence": 45,
+    "private": 140,
+    "group": 165,
+    "economy": 200
+  },
+  "economy": {
+    "enabled": true,
+    "daytypeDecay": true,
+    "asleepFilter": false,
+    "interactionCd": {
+      "enabled": true,
+      "minutes": 60,
+      "mood": -5,
+      "window": [
+        "08:00",
+        "23:30"
+      ],
+      "maxPerHour": 1
+    }
+  },
+  "tools": {
+    "allow": [
+      "qq_send_message",
+      "qq_reply",
+      "qq_send_sticker",
+      "companion_send_voice",
+      "qq_read",
+      "qq_get_context_snapshot",
+      "qq_get_message_detail",
+      "qq_get_message_images",
+      "qq_collect_sticker",
+      "qq_sticker_note",
+      "qq_list_stickers",
+      "qq_mark_read",
+      "qq_wait_for_messages",
+      "qq_set_wake_config",
+      "companion_calendar_read",
+      "companion_memory_read",
+      "companion_update",
+      "companion_create",
+      "ask_user_question",
+      "todo_write",
+      "qq_send_file",
+      "companion_notify_owner"
+    ],
+    "conditional": {
+      "forward": [
+        "qq_get_forward_msg"
+      ],
+      "sticker": [
+        "qq_get_sticker_image"
+      ],
+      "web": [
+        "mcp__web-search-safe__web_search"
+      ],
+      "url": [
+        "mcp__web-search-safe__web_fetch"
+      ]
+    },
+    "enforce": true
+  }
+}
