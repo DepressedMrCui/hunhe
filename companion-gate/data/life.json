@@ -1,0 +1,18 @@
+{
+  "timeZone": "Asia/Shanghai",
+  "defaultDay": {
+    "dayType": { "name": "上班日" },
+    "mood": "平稳",
+    "items": [
+      { "start": "00:00", "end": "07:30", "activity": "睡觉" },
+      { "start": "07:30", "end": "09:30", "activity": "吃早餐，准备出门" },
+      { "start": "09:30", "end": "12:00", "activity": "出门去图书馆", "detail": "还书和工作" },
+      { "start": "12:00", "end": "13:30", "activity": "午休看书" },
+      { "start": "13:30", "end": "18:00", "activity": "工作开会" },
+      { "start": "18:00", "end": "20:30", "activity": "吃饭散步" },
+      { "start": "20:30", "end": "23:30", "activity": "看视频或听歌" },
+      { "start": "23:30", "end": "24:00", "activity": "洗澡休息" }
+    ]
+  },
+  "dates": {}
+}

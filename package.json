@@ -1,0 +1,25 @@
+{
+  "name": "hunhe-soulcore",
+  "version": "0.1.9",
+  "type": "module",
+  "private": true,
+  "license": "MPL-2.0",
+  "author": "Depressed Mr. Cui (@DepressedMrCui)",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "local:build": "esbuild runtime/ui.jsx --bundle --outfile=runtime/ui.js --minify",
+    "start": "node runtime/server.mjs",
+    "test": "node --test tests/*.test.mjs",
+    "smoke": "node scripts/passive-smoke.mjs"
+  },
+  "dependencies": {
+    "ws": "8.23.3"
+  },
+  "devDependencies": {
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "esbuild": "0.25.12"
+  }
+}

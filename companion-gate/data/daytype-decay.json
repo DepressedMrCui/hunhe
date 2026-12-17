@@ -1,0 +1,14 @@
+{
+  "_comment": "日型固有衰减（主人 2026-12-05 定稿）。单位：每小时 0–100 点；从当日 00:00 起按分钟累积，不再一次性扣整天。高压=棚拍日/外景日；普通=直播日/选购日/创作日；休息=休息日/摸鱼日。未列日型走 fallback=none：不扣，并记一条日志。末尾 internal:none 是零速率兼容占位（给尚未重载的旧进程解析 fallback），daytypeTable() 会过滤，不参与展示/模拟。改本文件后下一条消息生效（mtime 缓存）。",
+  "revision": 2,
+  "unit": "点/小时",
+  "accumulate": "day",
+  "types": [
+    { "id": "high", "label": "高压（棚拍日/外景日）", "dayTypes": ["棚拍日", "外景日"], "mood": -2.1, "energy": -1.7 },
+    { "id": "normal", "label": "普通（直播日/选购日/创作日）", "dayTypes": ["直播日", "选购日", "创作日"], "mood": -1.7, "energy": -0.8 },
+    { "id": "rest", "label": "休息（休息日/摸鱼日）", "dayTypes": ["休息日", "摸鱼日"], "mood": -0.8, "energy": 0.4 },
+    { "id": "none", "label": "未列（不扣）", "dayTypes": ["__none__"], "mood": 0, "energy": 0, "internal": true }
+  ],
+  "fallback": "none",
+  "fallbackNote": "未列出的日型（上班日/加班日/宅家日/外出日/特别日等）按 none 处理：不扣心情/精力，并记一条日志；没有 dayType 的日程同样不扣（离线测试/无日型场景）。"
+}
