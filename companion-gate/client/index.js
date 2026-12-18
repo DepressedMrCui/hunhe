@@ -696,7 +696,7 @@ window.__ModuleLoader__.load({
         setBusy(true);
         try {
           const {id,revision,qq,name,note,affinity,archived,relation,tier,aliases,tags} = draft;
-          const patch = {name,note,affinity:Number(affinity),archived,relation,tier,
+          const patch = {name,note,affinity:Number(affinity),archived,relation,tier,attitude:draft.attitude||'自动',
             aliases:Array.isArray(aliases) ? aliases : aliases.split(/[,，、]/u).map(x => x.trim()).filter(Boolean),
             tags:Array.isArray(tags) ? tags : tags.split(/[,，、]/u).map(x => x.trim()).filter(Boolean)};
           const command = id ? {op:'set',id,ifRevision:revision,patch} : {op:'append',patch:{...patch,qq}};
@@ -733,7 +733,10 @@ window.__ModuleLoader__.load({
           h('button',{type:'button',onClick:() => setDraft(empty),disabled:busy},'新建')),
           entries.length ? h('ul',{className:'cg-memory-results'},entries.map(row =>
             h('li',{key:row.id},
-              h('span',null,row.name,' · 长期好感 ',row.affinity,' · 当前好感 ',row.effectiveAffinity,
+              h('span',null,row.name,' · ',row.qq,
+                ' · 二级 · '+row.socialAttitude,
+                row.visits ? ' · 来信 '+row.visits.count+' 条 · 最近 '+new Date(row.visits.lastAt).toLocaleString('zh-CN') : '',
+                ' · 长期好感 ',row.affinity,' · 当前好感 ',row.effectiveAffinity,
                 row.archived ? ' · 已归档' : ''),
               h('button',{type:'button',disabled:busy,onClick:() => setDraft(row)},'编辑'))))
             : h('p',{className:'cg-muted'},'未找到人物卡。')),
@@ -744,7 +747,11 @@ window.__ModuleLoader__.load({
             field('别名',listValue(draft.aliases),value => set('aliases',value)),
             field('标签',listValue(draft.tags),value => set('tags',value)),
             field('关系',draft.relation,value => set('relation',value),{maxLength:200}),
-            field('亲疏分档',draft.tier,value => set('tier',value),{maxLength:40})),
+            field('亲疏分档',draft.tier,value => set('tier',value),{maxLength:40}),
+            h('label',{className:'cg-field'},h('span',null,'社交评价'),
+              h('select',{value:draft.attitude||'自动',onChange:e=>set('attitude',e.target.value)},
+                ['自动','讨厌','正常','熟人'].map(x=>h('option',{key:x,value:x},x))))),
+          h('p',{className:'cg-muted'},'自动按关系、分档和当前好感判断。好感 ≤ -3 为讨厌，≥ 5 为熟人。手动选择优先，私下备注不参与。'),
           h('label',{className:'cg-field'},h('span',null,'私下备注'),
             h('textarea',{value:draft.note,maxLength:2000,onChange:e => set('note',e.target.value)})),
           draft.id && check('归档人物卡',draft.archived,value => set('archived',value)),
@@ -2119,7 +2126,9 @@ window.__ModuleLoader__.load({
       const form = useSettings('persona');
       const draft = form.draft;
       const character = form.data?.character;
-      return h(Frame,{form},draft && h('div',null,
+      const [expand,setExpand]=useState(true);
+      return h(Frame,{form},draft && h('div',{className:'cg-persona'+(expand?' cg-expand':'')},
+        h('button',{type:'button',onClick:()=>setExpand(!expand)},expand?'切换为固定高度':'展开全文'),
         card('人格卡' + (character?.name ? ' · ' + character.name : ''),
           h('p',{className:'cg-muted'},'保存后桥下一轮读取人格卡时生效；写入前会自动备份到角色目录的 backups/。'),
           textArea('完整人格卡（桥注入用）',draft.personaFull,x => form.set('personaFull',x),200000),

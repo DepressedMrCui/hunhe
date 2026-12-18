@@ -21,6 +21,8 @@ function Day({day,chart}){
 }
 function Pack({pack}){
   return <article><h2>将启用 {pack.name} · 5 × 9 格</h2><p>{pack.description}</p><p>{pack.coreDrive}</p>
+    {pack.social?<div className="social-columns">{[['dislike','讨厌'],['normal','正常'],['familiar','熟人']].map(([k,label])=>
+      <div key={k}><strong>{label}</strong><p>{pack.social[k]}</p></div>)}</div>:<p>旧卡无社区三栏，将结合性格底色使用默认口吻，可在人格卡调整。</p>}
     {Object.entries(pack.stages).map(([n,g])=><details key={n}><summary>{n}　{g.stageTitle}</summary>
       <p>{g.intimacyRule}</p>允许表情 {g.allowedStickers.join('、')||'无'}　禁用 {g.forbiddenStickers.join('、')||'无'}
       {Object.entries(g.cells).map(([key,c])=><section key={key}><strong>{key}　{c.name} · {c.subtitle}</strong>

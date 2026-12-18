@@ -23,6 +23,12 @@ const original={personaFull:'# 旧卡\n'+base,personaCore:'# 旧核心\n'+base};
 rt.persona.write(original);
 test('外部角色制作',async t=>{
   t.after(()=>e.close());
+  await t.test('社交三栏可选，缺栏、重样和越界字段拦截',async()=>{
+    const {social,...old}=tone;
+    assert.ok((await preview([old,...stages])).pack);
+    for(const bad of [null,{}, {...social,dislike:social.normal},{...social,owner:'越界'},{...social,normal:'长'.repeat(361)}])
+      await assert.rejects(preview([{...tone,social:bad},...stages]),/社交性格/);
+  });
   await t.test('模板六段可解析，多文件、代码围栏、转义和截断',()=>{
     assert.equal(examples.length,6);
     const v=JSON.stringify([{...card,identity:'引号 " 和括号 ]'}]);
@@ -59,6 +65,7 @@ test('外部角色制作',async t=>{
       assert.ok(v.personaFull.startsWith('# 叶岚')&&v.personaFull.endsWith(base)&&v.personaCore.endsWith(base));
       assert.equal(r.bond.archetype(),tone.id);
       assert.deepEqual(loadTonePack(tone.id,{stateDir:r.paths.stateDir}).stages,pack.stages);
+      assert.deepEqual(loadTonePack(tone.id,{stateDir:r.paths.stateDir}).social,tone.social);
       assert.deepEqual(r.modules.life.preview(month.start).day.stories,stories.days[0].stories);
     }
     await assert.rejects(e.action('commitImport',{text,stamp:pr.stamp}),/预检/);

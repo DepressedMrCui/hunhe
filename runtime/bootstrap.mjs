@@ -27,6 +27,7 @@ export async function bootstrap(){
   process.env.DSH_HOME=process.env.COMPANION_DATA_DIR=dir;
   process.env.PLUGIN_ROOT=root;
   if(!existsSync(dir)) seed();
+  mkdirSync(join(dir,'stickers'),{recursive:true});
   ensureInitializedDataDir();
   const {buildCompanionRuntime}=await import('../companion-gate/host/ag-runtime.js');
   return buildCompanionRuntime({mode:'daemon',monthlyArchive:openMonthlyArchive(dir)});

@@ -6,6 +6,7 @@ import {scheduleMinute as minutes} from '../companion-gate/features/schedule-moo
 import {atomicWriteJson} from '../companion-gate/host/ag-paths.js';
 import {backup} from './backups.mjs';
 import {checkStories} from './events.mjs';
+import {checkSocial} from './social-tone.mjs';
 import {daytypeTable} from '../companion-gate/core/economy.js';
 
 const assert=(ok,msg)=>{if(!ok)throw Error(msg)};
@@ -51,6 +52,7 @@ function buildPack(tone,stages,warnings){
   if(!tone&&!stages.length)return;
   assert(tone,'缺少 tone 性格底色');
   words(tone,'id name description coreDrive','tone');
+  if(tone.social!==undefined)checkSocial(tone.social);
   assert(/^[a-z][a-z0-9_-]{0,39}$/.test(tone.id)&&!['tsundere','gentle','possessive'].includes(tone.id),'请使用非内置的小写英文性格 ID');
   const pack={...tone,stages:{}},said=new Set();
   for(const {stage,...block} of stages){
@@ -92,7 +94,7 @@ function cards(persona,role,previous){
   return result;
 }
 const fields={persona:'intro identity appearance',month:'start end days',days:'days',stories:'days',
-  tone:'id name description coreDrive',stage:'stage stageTitle intimacyRule allowedStickers forbiddenStickers cells'};
+  tone:'id name description coreDrive social',stage:'stage stageTitle intimacyRule allowedStickers forbiddenStickers cells'};
 const types='上班日 加班日 休息日 宅家日 外出日 特别日 棚拍日 外景日 直播日 选购日 创作日 摸鱼日'.split(' ');
 function schedule(parts,current,warnings){
   const next=structuredClone(current),seen=new Set(),dates=new Set();

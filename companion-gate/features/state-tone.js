@@ -160,7 +160,7 @@ function formatCellPromptLine(key, cell) {
   const energy = e === 'low' ? '疲惫' : e === 'high' ? '旺盛' : '正常';
   const header = `### ${mood} + ${energy}｜${cell.name}${cell.subtitle ? `（${cell.subtitle}）` : ''}`;
   const stickerLine = Array.isArray(cell.stickers) && cell.stickers.length
-    ? `推荐表情（qq_send_sticker_file，偶发单发）：${cell.stickers.map((s) => `[表情: ${s}]`).join(' / ')}`
+    ? `推荐表情（偶尔在回复里选用一个标签）：${cell.stickers.map((s) => `[表情: ${s}]`).join(' / ')}`
     : '推荐表情：本格尽量纯文字，不主动发表情。';
   return [
     header,
@@ -176,7 +176,7 @@ const EXPRESSION_BOUNDARIES = [
   '- 这里的“对方”按当前会话判断：私聊是主人，群聊是当前说话的人/群友；不要把群友当主人。',
   '- 雷点只触发心理防御或情绪波动，不等于对方有恶意；绝不翻旧账、不恶意人身攻击、不把“不理你了”当控制筹码。',
   '- 严格按照【当前性格九宫格】的“底层渴望 → 性格转化 → 做 → 说”四步映射执行，禁止脱离当前性格或越过当前好感阶段提前粘人/疏远。',
-  '- 表情包使用：优先按当前格位的推荐表情调用 `qq_send_sticker_file`（本地角色表情包），严格遵守本阶段禁发表情列表；表情必须单独一条发送、不刷屏、普通事务接话不硬发。',
+  '- 只在合适时从本格推荐表情中选一个 [表情:名称] 放在回复末尾，遵守禁发表情列表。普通事务不硬发。',
   '- 正文严禁提及好感分数、“Stage X”、性格包名或九宫格格位名。',
 ];
 
@@ -212,7 +212,7 @@ export function replyDirective(mood, energy, stage = 2, packId = DEFAULT_TONE_PA
   const cell = cellOf(m.key, e.key, grid.stage, grid.packId, opts);
   const moodPoints = valid(mood), energyPoints = valid(energy);
   const stickerHint = cell?.stickers?.length
-    ? `推荐表情（可选偶发 1 张，单独发送）：${cell.stickers.map((s) => `[表情: ${s}]`).join(' / ')}`
+    ? `推荐表情（可选，将一个标签放在 reply 末尾，程序负责转换，不调用工具）：${cell.stickers.map((s) => `[表情: ${s}]`).join(' / ')}`
     : '本格建议纯文字回应，不强行发表情';
   return [
     '【本轮回话规则（动态锁定）】',

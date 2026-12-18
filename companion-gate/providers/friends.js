@@ -39,6 +39,16 @@ export function openFriends(config) {
   if (!Number.isFinite(baseHalfLife) || baseHalfLife <= 0) throw stateError('invalid_config','友人账互动半衰期必须为正数');
   const isOwner = (data,qq) => qq === configuredOwner || !!data.get('owner',qq);
 
+  // 社交评价只取本人的卡片。私下备注不参与推断，也不进入公开提示词。
+  function attitude(card,score) {
+    if (!card || card.archived) return '正常';
+    if (['讨厌','正常','熟人'].includes(card.attitude)) return card.attitude;
+    const labels = [card.tier,card.relation];
+    if (score <= -3 || labels.some(s=>['讨厌','敌对','疏远','冷淡'].includes(s))) return '讨厌';
+    if (score >= 5 || labels.some(s=>['熟人','好友','朋友','亲近'].includes(s))) return '熟人';
+    return '正常';
+  }
+
   function recentAffinity(data,card,at) {
     const recent = data.rows('interaction/' + card.id).filter(row => row.at <= at && at - row.at <= 120 * row.halfLifeH * hour)
       .reduce((sum,row) => sum + row.delta * 2 ** (-(at-row.at)/(row.halfLifeH*hour)),0);
@@ -49,7 +59,7 @@ export function openFriends(config) {
   function save(data,command,actor,operationId,now) {
     const {op,id,patch,ifRevision} = command;
     if (!object(patch) || !Object.keys(patch).length ||
-        Object.keys(patch).some(key => !['qq','name','aliases','tags','relation','note','affinity','affinityDelta','tier','archived'].includes(key)))
+        Object.keys(patch).some(key => !['qq','name','aliases','tags','relation','note','affinity','affinityDelta','tier','archived','attitude'].includes(key)))
       throw stateError('invalid_input','请填写有效的人物卡字段');
     const editing = op === 'set';
     if (!(editing ? typeof id === 'string' && Number.isSafeInteger(ifRevision) && patch.qq === undefined
@@ -81,6 +91,8 @@ export function openFriends(config) {
     const affinity = patch.affinityDelta === undefined ? patch.affinity ?? base :
       Math.round(clamp(base+patch.affinityDelta)*100)/100;
     const trusted = ['panel','import'].includes(actor.kind);
+    if (patch.attitude!==undefined && (!trusted || !['自动','讨厌','正常','熟人'].includes(patch.attitude)))
+      throw stateError('invalid_input','请在友人账选择有效的社交评价');
     if (!Number.isFinite(affinity) || Math.abs(affinity) > 10 || !trusted && Math.abs(affinity-(old?.affinity ?? 0)) > 1)
       throw stateError('invalid_affinity',trusted ? '好感范围为 -10 至 +10' : '会话每次可调好感至多 1 点');
     if (!trusted && affinity !== base) {
@@ -101,6 +113,7 @@ export function openFriends(config) {
       aliases:patch.aliases === undefined ? old?.aliases ?? [] : labels(patch.aliases),
       tags:patch.tags === undefined ? old?.tags ?? [] : labels(patch.tags),
       note,
+      attitude:patch.attitude ?? old?.attitude ?? '自动',
       tier:textValue(patch.tier ?? old?.tier ?? '',40,'亲疏分档',true),
       relation:textValue(patch.relation ?? old?.relation ?? '',200,'关系说明',true),
       archived:patch.archived ?? old?.archived ?? false,
@@ -132,7 +145,7 @@ export function openFriends(config) {
       if (store.read(data => isOwner(data,qq))) return;
       store.write(data => data.put('owner',qq,true));
     },
-    touch({qq,name,at = Date.now(),eventId,create = false} = {}) {
+    touch({qq,name,at = Date.now(),eventId,create = false,passive = false} = {}) {
       const id = qqId(qq);
       if (!id) return {ignored:true};
       const key = cardId(id);
@@ -149,8 +162,16 @@ export function openFriends(config) {
           data.put('chat-result',event,ignored);
           return ignored;
         }
-        if (!card) card = save(data,{op:'append',patch:{qq:id,name:safeLine(name,32) || id}},
+        if (!card) card = save(data,{op:'append',patch:{qq:id,name:safeLine(name,32) || id,
+          ...(passive?{tier:'二级 · 点头之交'}:{})}},
           {kind:'event',sourceRef:event},operationKey('friend-chat-card',event),at).saved;
+        if (passive) {
+          const count=(data.get('visits',key)?.count??0)+1;
+          data.put('visits',key,{count,lastAt:at});
+          const result={ok:true,personId:key,name:card.name,count,due:false,chatDelta:0};
+          data.put('chat-result',event,result);
+          return result;
+        }
         const old = data.get('chat',key) ?? {count:0,lastAt:0,summaryAt:0};
         const count = (Number.isFinite(old.count) ? old.count : 0) + 1;
         const every = Math.max(3,Math.trunc(Number(config.friends?.summaryEvery) || 8));
@@ -185,12 +206,19 @@ export function openFriends(config) {
           const qq = qqId(row?.qq);
           if (!qq) throw stateError('invalid_person','人物卡缺少有效 QQ 号');
           if (isOwner(data,qq) || data.get('friend',cardId(qq))) { skipped++; continue; }
-          const fields = ['name','affinity','aliases','tags','note','relation','tier'];
+          const fields = ['name','affinity','aliases','tags','note','relation','tier','attitude'];
           const patch = Object.fromEntries(fields.filter(key => row[key] != null).map(key => [key,row[key]]));
           save(data,{op:'append',patch:{...patch,qq}},{kind:'import'},operationKey('import',qq),now);
           imported++;
         }
         return {imported,skipped};
+      });
+    },
+    socialAttitude(qq) {
+      return store.read(data=>{
+        const card=data.get('friend',cardId(qq));
+        if(!card || isOwner(data,qq))return '正常';
+        return attitude(card,recentAffinity(data,card,Date.now()).effectiveAffinity);
       });
     },
     list({id,query = '',peer} = {}) {
@@ -208,7 +236,10 @@ export function openFriends(config) {
         return rows.filter(card => !isOwner(data,card.qq) && (!term ||
           [card.qq,card.name,...card.aliases,...card.tags].some(value => clean(value).includes(term))))
           .sort((a,b) => Number(a.archived)-Number(b.archived) || b.updatedAt-a.updatedAt)
-          .slice(0,300).map(card => ({...card,...recentAffinity(data,card,Date.now())}));
+          .slice(0,300).map(card => {
+            const affinity=recentAffinity(data,card,Date.now());
+            return {...card,...affinity,visits:data.get('visits',card.id),socialAttitude:attitude(card,affinity.effectiveAffinity)};
+          });
       });
     },
     observe(event) {

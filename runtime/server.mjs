@@ -4,6 +4,7 @@ import {join} from 'node:path';
 import {bootstrap,root,profile} from './bootstrap.mjs';
 import {restore} from './backups.mjs';
 import {releaseVersion} from './version.mjs';
+import {cachedImage} from './media.mjs';
 const host='127.0.0.1',port={fresh:17372,test:17363}[profile];
 const url='http://'+host+':'+port;
 const files={'/':['index.html','text/html'],'/ui.js':['ui.js','text/javascript'],'/ui.css':['ui.css','text/css']};
@@ -16,6 +17,12 @@ const server=createServer(async(req,res)=>{
     if(req.headers.host!==host+':'+port||req.headers.origin&&req.headers.origin!==url||['cross-site','same-site'].includes(req.headers['sec-fetch-site']))return json({error:'仅限本机同源访问'},403);
     const path=new URL(req.url,url).pathname;
     if(!engine)return json({error:'正在启动'},503);
+    if(req.method==='GET'&&path.startsWith('/local/image/')){
+      const image=cachedImage(path.slice('/local/image/'.length));
+      if(!image)return json({error:'图片已不在缓存中'},404);
+      res.writeHead(200,{'Content-Type':image.type,'X-Content-Type-Options':'nosniff','Cross-Origin-Resource-Policy':'same-origin'});
+      return res.end(image.bytes);
+    }
     if(req.method==='GET'&&Object.hasOwn(files,path)){
       const [file,mime]=files[path];
       const bytes=readFileSync(join(root,'runtime',file));
@@ -24,7 +31,7 @@ const server=createServer(async(req,res)=>{
     const media=path==='/dsh-companion/api/creation/file'&&req.method==='GET';
     if(!media&&req.headers['x-companion-ui']!=='1')return json({error:'请从本机控制台操作'},403);
     let body='',size=0;req.setEncoding('utf8');
-    for await(const part of req){size+=Buffer.byteLength(part);if(size>2097152)throw Error('请求过大');body+=part}
+    for await(const part of req){size+=Buffer.byteLength(part);if(size>(path==='/local/chat'?12*1024*1024:2097152))throw Error('请求过大');body+=part}
     const data=body?JSON.parse(body):{};
     if(req.method==='POST'&&(path==='/local/stop'||path==='/local/restore')){
       const state=await engine.action('state');
