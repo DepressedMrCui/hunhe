@@ -205,11 +205,14 @@ export function dayAnchor(at, zone = 'Asia/Shanghai') {
 
 // 日型档：没有 dayType（离线测试/未排期）返回 null，不扣也不记日志；
 // 有但未列出的走 fallback：fallback=none 时同样返回 null（不扣），并记一条日志。
-export function daytypeType(name) {
+export function daytypeType(dayType) {
+  const name=typeof dayType==='string'?dayType:dayType?.name;
   if (typeof name !== 'string' || !name) return null;
   const table = daytypeTable();
   const hit = table.types.find(type => type.dayTypes.includes(name));
   if (hit) return hit;
+  if(dayType.load==='none')return null;
+  if(dayType.load)return table.types.find(type=>type.id===dayType.load)??null;
   if (table.fallback === 'none') {
     noteDaytypeFallback(name, table);
     return null;
@@ -370,7 +373,7 @@ export function economySnapshot({life, at, used = {}, slotUsed = {}, hourUsed = 
   const asleep = asleepFilter && isAsleep(life);
   const view = probe.enabled ? economyCandidates({life, used, slotUsed, hourUsed, slotLabel, lastAt, at, table, exclude:blocked, asleepFilter})
     : {open:false, actions:[], used, lastAt, table, asleep, asleepFilter};
-  const decay = daytypeLoss(life?.day?.dayType?.name, life?.minute, probe.daytypeDecay);
+  const decay = daytypeLoss(life?.day?.dayType, life?.minute, probe.daytypeDecay);
   const rule = interactionCd(override);
   const cd = {};
   for (const key of ['owner', 'group']) {

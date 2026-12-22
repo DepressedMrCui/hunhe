@@ -1,8 +1,9 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { spawn } from 'node:child_process';
 import { join, dirname } from 'node:path';
 import { homedir, tmpdir } from 'node:os';
+import {speechConfig,synthesizeDoubao} from './doubao-speech.js';
 import { releasePath } from './release-paths.js';
 
 // 魂核原生语音：不经过 SurfCore 的 qq_send_voice / voice-packs。
@@ -76,7 +77,11 @@ function runPowerShell(args, timeoutMs) {
 
 export function openVoice(config = {}) {
   const cfg = config.voice ?? {};
+  let direct;
+  try { direct = speechConfig(); } catch {}
+  const nativeDoubao = () => direct && doubaoUrl === 'http://127.0.0.1:8768';
   let enabled = cfg.enabled !== false;
+  let spontaneous = cfg.spontaneous === true;
   let engine = String(cfg.engine ?? 'auto');
   let baseUrl = String(cfg.baseUrl ?? 'http://127.0.0.1:8765').replace(/\/+$/u, '');
   let doubaoUrl = String(cfg.doubaoUrl ?? 'http://127.0.0.1:8768').replace(/\/+$/u, '');
@@ -111,23 +116,27 @@ export function openVoice(config = {}) {
   }
 
   function sapi(text) {
-    const out = join(outDir, 'sapi-' + sha1(text + '|' + Date.now()) + '.wav');
-    const script = join(tmpdir(), 'hunhe-sapi-' + process.pid + '.ps1');
+    const out = join(outDir, 'sapi-' + randomUUID() + '.wav');
+    const script = join(tmpdir(), 'hunhe-sapi-' + randomUUID() + '.ps1');
     const textFile = out + '.txt';
     writeFileSync(textFile, String(text), 'utf8');
     writeFileSync(script, [
       'param([string]$Out,[string]$TextFile)',
+      "$ErrorActionPreference = 'Stop'",
       'Add-Type -AssemblyName System.Speech',
       '$s = New-Object System.Speech.Synthesis.SpeechSynthesizer',
+      "$zh = $s.GetInstalledVoices() | Where-Object { $_.Enabled -and $_.VoiceInfo.Culture.Name -like 'zh-*' } | Select-Object -First 1",
+      'if ($zh) { $s.SelectVoice($zh.VoiceInfo.Name) }',
       '$s.Rate = 0',
       '$s.SetOutputToWaveFile($Out)',
       '$s.Speak([System.IO.File]::ReadAllText($TextFile, [System.Text.Encoding]::UTF8))',
       '$s.Dispose()',
     ].join('\r\n'), 'utf8');
     return runPowerShell(['-File', script, '-Out', out, '-TextFile', textFile], timeoutMs)
-      .then(() => {
+      .finally(() => {
         try { unlinkSync(textFile); } catch {}
         try { unlinkSync(script); } catch {}
+      }).then(() => {
         if (!existsSync(out) || statSync(out).size <= 44) throw new Error('SAPI 返回了空音频');
         return { path:out, durationMs:parseWavDuration(readFileSync(out)), engine:'sapi', cached:false };
       });
@@ -251,11 +260,12 @@ export function openVoice(config = {}) {
   }
 
   async function doubaoReady(force = false) {
+    if (nativeDoubao()) return true;
     if (!force && Date.now() - probe.at < 30_000 && probe.doubao !== undefined) return probe.doubao;
     try {
       const response = await fetch(doubaoUrl + '/health', { signal:AbortSignal.timeout(1500) });
       const body = await response.json().catch(() => null);
-      probe.doubao = response.ok && body?.ok === true;
+      probe.doubao = response.ok && body?.ok === true && body.doubao !== false;
     } catch { probe.doubao = false; }
     return probe.doubao;
   }
@@ -265,6 +275,7 @@ export function openVoice(config = {}) {
     if (await doubaoReady(true)) return true;
     if (shimStarting) return shimStarting;
     const shim = String(cfg.doubaoShim ?? releasePath('tts', 'tts-shim.mjs'));
+    if (!autoStart || !existsSync(shim)) return false;
     shimStarting = (async () => {
       try {
         const child = spawn(process.env.DSH_NODE_EXECUTABLE || process.execPath, [shim], {
@@ -287,6 +298,12 @@ export function openVoice(config = {}) {
     const rate = Number.isFinite(Number(options.speechRate))
       ? Math.max(-50, Math.min(100, Math.round(Number(options.speechRate)))) : doubaoRate;
     const style = String(options.style ?? '').trim();
+    if (nativeDoubao()) {
+      const pcm = await synthesizeDoubao(direct,doubaoVoice,text,rate,style,timeoutMs);
+      const path = join(outDir,'doubao-'+randomUUID()+'.wav');
+      writeFileSync(path,wavFromPcm(pcm),{flag:'wx'});
+      return {path,durationMs:Math.round(pcm.length/48),engine:'doubao',cached:false,rate};
+    }
     let response;
     try {
       response = await fetch(doubaoUrl + '/v1/audio/speech', {
@@ -337,12 +354,13 @@ export function openVoice(config = {}) {
   }
 
   function settings() {
-    return { enabled, engine, baseUrl, doubaoUrl, doubaoVoice, doubaoRate, maxChars, timeoutMs };
+    return { enabled, spontaneous, engine, baseUrl, doubaoUrl, doubaoVoice, doubaoRate, maxChars, timeoutMs };
   }
 
   function configure(values = {}) {
     const next = values?.voice ?? values ?? {};
     if (typeof next.enabled === 'boolean') enabled = next.enabled;
+    if (typeof next.spontaneous === 'boolean') spontaneous = next.spontaneous;
     if (next.engine) engine = String(next.engine);
     if (next.baseUrl) baseUrl = String(next.baseUrl).replace(/\/+$/u, '');
     if (next.doubaoUrl) doubaoUrl = String(next.doubaoUrl).replace(/\/+$/u, '');
@@ -383,6 +401,15 @@ export function openVoice(config = {}) {
   return {
     enabled, engine, baseUrl, doubaoUrl, character, maxChars, outDir,
     synthesize, warmup, voxdReady, doubaoReady, settings, configure,
+    directInfo:()=>direct?{count:direct.voices.length,defaultIndex:direct.defaultIndex}:null,
+    async ready(){
+      if (!enabled) return false;
+      if (engine === 'doubao') return await doubaoReady(true) || (autoStart && existsSync(cfg.doubaoShim ?? releasePath('tts','tts-shim.mjs')));
+      if (engine === 'voxd') return voxdReady(true);
+      if (engine === 'index-tts') return await indexReady(true) || (autoStart && existsSync(indexPython) && existsSync(indexScript));
+      if (engine === 'sapi') return process.platform === 'win32';
+      return engine === 'auto' || engine === 'rvc-next';
+    },
     status: async () => ({ enabled, engine, baseUrl, doubaoUrl, character, maxChars,
       voxd:await voxdReady(), doubao:await doubaoReady() }),
     dispose() { if (timer) clearInterval(timer); timer = null; },

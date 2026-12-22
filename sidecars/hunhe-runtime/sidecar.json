@@ -1,0 +1,11 @@
+{
+  "command": "node",
+  "args": ["runtime.mjs"],
+  "restart_policy": "always",
+  "display_name": "魂核 0.2.23 Runtime (NeroNet & Antigravity)",
+  "description": "Background daemon for SoulCore 0.2.23: hosts http://127.0.0.1:17373, connects to NeroNet OneBot v11, and bridges LLM & Nano Banana calls to isolated Antigravity windows.",
+  "has_web_ui": false,
+  "agent_permissions": {
+    "allows_user_interactions": false
+  }
+}

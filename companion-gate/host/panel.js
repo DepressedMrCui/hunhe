@@ -147,6 +147,7 @@ function lifeSettings(value, config) {
 function voiceSettings(value) {
   if (!dictionary(value) || typeof value.enabled !== 'boolean')
     throw requestError('请检查语音开关');
+  if (value.spontaneous != null && typeof value.spontaneous !== 'boolean') throw requestError('请检查自主语音开关');
   const engine = String(value.engine ?? 'auto');
   if (!['auto','doubao','sapi','index-tts','voxd','rvc-next'].includes(engine))
     throw requestError('语音引擎不在支持范围内');
@@ -155,7 +156,7 @@ function voiceSettings(value) {
   for (const key of ['baseUrl','doubaoUrl'])
     if (value[key] != null && !/^https?:\/\/[^\s]+$/u.test(String(value[key])))
       throw requestError('服务地址必须是 http(s) 地址');
-  return pick(value, ['enabled','engine','baseUrl','doubaoUrl','doubaoVoice','doubaoRate','maxChars','timeoutMs']);
+  return pick(value, ['enabled','spontaneous','engine','baseUrl','doubaoUrl','doubaoVoice','doubaoRate','maxChars','timeoutMs']);
 }
 
 function json(res, status, body) {
@@ -370,7 +371,7 @@ export function panelHandler({ connection, store, getModules, status, activity, 
     voice: {
       read() {
         const values = voice?.settings?.() ?? store.effective().voice ?? {};
-        return { values, available:!!voice, bound };
+        return { values, available:!!voice, direct:voice?.directInfo?.(), bound };
       },
       validate:voiceSettings,
       async preview(query) {
@@ -499,7 +500,7 @@ export function panelHandler({ connection, store, getModules, status, activity, 
         if (mode === 'preview' && req.method === 'POST') return json(res,200,pressure.preview(await body(req)));
         throw requestError('请求方法不支持',405);
       }
-      const creative = /^\/dsh-companion\/api\/creation\/(jobs|settings|assets|asset|links|file|send|status)$/u.exec(path.pathname);
+      const creative = /^\/dsh-companion\/api\/creation\/(jobs|settings|assets|asset|base|links|file|send|status)$/u.exec(path.pathname);
       if (creative) {
         if (!bound || !creation) throw requestError('当前测试会话未启用创作模块',409);
         const mode = creative[1];
@@ -677,7 +678,7 @@ export function panelHandler({ connection, store, getModules, status, activity, 
       if (!match[2] && req.method === 'GET')
         return json(res,200,{...page.read(path.searchParams.get('date')), revision:store.revision(match[1])});
       if (!bound) throw requestError('请先绑定测试会话和 QQ 对话',409);
-      if (match[2] && req.method === 'POST' && page.preview) return json(res,200,page.preview((await body(req))?.query));
+      if (match[2] && req.method === 'POST' && page.preview) return json(res,200,await page.preview((await body(req))?.query));
       if (!match[2] && req.method === 'PUT') {
         const form = await body(req);
         if (!dictionary(form)) throw requestError('设置内容无效');

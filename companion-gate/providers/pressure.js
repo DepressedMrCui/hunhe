@@ -175,7 +175,7 @@ export function openPressure(config,{now=Date.now} = {}) {
     // 18:00 后不再走日型衰减/交流 CD 的被动扣分，统一由晚间恢复接管。
     if (Number(state.minute) >= EVENING_START) return null;
     const zone = life?.settings?.().timeZone ?? config.timeZone ?? 'Asia/Shanghai';
-    const decay = daytypeLoss(state.day?.dayType?.name, state.minute, probe.daytypeDecay);
+    const decay = daytypeLoss(state.day?.dayType, state.minute, probe.daytypeDecay);
     const total = {mood:0,energy:0};
     const lines = [];
     if (decay.type && (decay.mood || decay.energy)) {

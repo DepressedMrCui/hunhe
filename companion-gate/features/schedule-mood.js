@@ -22,6 +22,15 @@ const clamp = (value,min,max) => Math.max(min,Math.min(max,value));
 // gain/loss 乘数只作用于 delta（正数乘 gain、负数乘 loss），0 不动；乘数非 1 时
 // 每处 delta 结算后四舍五入到整数点，最后的 5–95 / -12~+8 等 clamp 由本文件负责。
 export const storyKinds = ['好的','坏的','中性'];
+// 展示名称随世界观变化，负荷档位独立参与数值计算。
+export const dayLoads = {high:'高压',normal:'普通',rest:'休息',none:'不计每小时变化'};
+export const scheduleLabel = value => typeof value==='string' && value===value.trim() &&
+  value.length>0 && [...value].length<=24 && !/[\p{Cc}\p{Zl}\p{Zp}]/u.test(value);
+export function validateDayType(type) {
+  if(!scheduleLabel(type?.name))throw Error('日型名称须为 1–24 字单行文字，首尾不留空格');
+  if(type.load!==undefined&&(typeof type.load!=='string'||!Object.hasOwn(dayLoads,type.load)))
+    throw Error('日型负荷请选 high、normal、rest 或 none');
+}
 export const storyTags = ['拍摄顺利','拍摄事故','客户好评','客户挑剔','器材故障','交通延误','天气影响',
   '抢到好货','买贵了','买到假货','弹幕热闹','弹幕冷清','直播掉线','灵感来了','创作卡壳',
   '朋友相聚','独自放空','身体不适','睡得好'];
@@ -56,13 +65,14 @@ export function activityMode(title = '') {
 
 function bias(day,key,index) {
   const value = day?.affect?.[key];
-  return Number.isFinite(value) ? clamp(value,-30,30) : dailyBias[day?.dayType?.name]?.[index] ?? 0;
+  const name=day?.dayType?.name;
+  return Number.isFinite(value) ? clamp(value,-30,30) : Object.hasOwn(dailyBias,name) ? dailyBias[name][index] : 0;
 }
 
 // 日程时段的固有衰减目标值：精力半衰期 rest 取 62 分钟、其余 115 分钟，心情固定 90 分钟。
 function slotTargets(day,mode) {
   // Work and recovery accumulate with elapsed time and continue to matter after the slot.
-  const work = {'棚拍日':-23,'外景日':-12}[day?.dayType?.name] ?? -19;
+  const work = day?.dayType?.name==='棚拍日' ? -23 : day?.dayType?.name==='外景日' ? -12 : -19;
   return {energy:{live:-14,work,commute:-13,light:-5,rest:15,free:2}[mode],
     mood:{live:-22,work:-9,commute:-9,light:0,rest:3,free:0}[mode]};
 }

@@ -1,6 +1,6 @@
 import {join} from 'node:path';
 import {createHash} from 'node:crypto';
-import {loadTonePack,moodTier,energyTier,replyDirective} from '../companion-gate/features/state-tone.js';
+import {loadTonePack,moodTier,energyTier,replyDirective,toneGridForStage} from '../companion-gate/features/state-tone.js';
 import {atomicWriteJson} from '../companion-gate/host/ag-paths.js';
 
 const columns={'讨厌':'dislike','正常':'normal','熟人':'familiar'};
@@ -49,5 +49,10 @@ export function socialTone({stateDir,bond,snapshot}){
       expression:pack.social?.[key]||base[key]
     }};
   }
-  return {card,update,ownerTone,forPeer};
+  function stickers(s=snapshot()){
+    const grid=toneGridForStage(bond.stage(),bond.archetype(),{stateDir});
+    const cell=grid.cells[moodTier(s.mood)?.key+':'+energyTier(s.energy)?.key];
+    return (cell?.stickers??[]).filter(name=>grid.allowedStickers.includes(name)&&!grid.forbiddenStickers.includes(name));
+  }
+  return {card,update,ownerTone,forPeer,stickers};
 }

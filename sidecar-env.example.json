@@ -1,0 +1,11 @@
+{
+  "_comment": "可选配置文件：复制到 ~/.gemini/hunhe-0.2.23-data/sidecar-env.json 后按需填写本机路径（请勿提交到仓库）。",
+  "SOUL_NERONET_DIR": "",
+  "SOUL_SNOWLUMA_DIR": "",
+  "SOUL_GROUP_INDEX": "",
+  "SOUL_TTS_FILE": "",
+  "SOUL_ASR_PYTHON": "",
+  "SOUL_ASR_MODEL": "",
+  "SOUL_PORT": "17373",
+  "SOUL_AUTO_CONNECT": "1"
+}

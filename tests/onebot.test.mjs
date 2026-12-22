@@ -28,7 +28,7 @@ test('OneBot 正向 WS · 本机模拟 Universal 节点',async t=>{
       if(action!=='send_private_msg')s.send(JSON.stringify({retcode:0,echo,data}));
     });
   });
-  const qq=onebot(async text=>messages.push(text),e=>errors.push(e),{retryMs:30,timeoutMs:500});
+  const qq=onebot(async text=>messages.push(text),e=>errors.push(e),{retryMs:30,timeoutMs:500,waitMs:20});
   t.after(()=>{qq.disconnect();server.close()});
   const event=(extra={})=>peer.send(JSON.stringify({post_type:'message',time:Math.floor(Date.now()/1000),self_id:account,
     message_id:1,user_id:123456,message_type:'private',sub_type:'friend',message:[{type:'text',data:{text:'早上好'}},{type:'face',data:{id:12}}],...extra}));
@@ -46,8 +46,11 @@ test('OneBot 正向 WS · 本机模拟 Universal 节点',async t=>{
     event({neronet_backfill:true,message_id:2});event({sub_type:'group',message_id:3});
     event({post_type:'message_sent',message_id:4});event({user_id:888888,message_id:5});
     event();event();
+    await until(()=>messages.length===1);
+    event({message_id:88});
     event({post_type:'meta_event',meta_event_type:'heartbeat',status:{online:false}});
     await until(()=>qq.status()==='QQ 离线');
+    assert.equal(qq.waiting,0);
     assert.deepEqual(messages,['早上好[表情12]']);
     await assert.rejects(qq.send('不应外发',qq.connection()));
     event({post_type:'meta_event',meta_event_type:'heartbeat',status:{online:true}});
@@ -68,4 +71,68 @@ test('OneBot 正向 WS · 本机模拟 Universal 节点',async t=>{
     assert.equal(qq.diagnostics().active,false);
     assert.deepEqual(errors,[]);
   });
+});
+
+test('默认固定等待十秒，私聊、群聊及访客独立计时，单独 @ 后能补话，断线清理',async t=>{
+  const server=new WebSocketServer({host:'127.0.0.1',port:0});
+  await once(server,'listening');
+  let peer,seq=5000;
+  const turns=[],errors=[];
+  const qq=onebot(async(text,ws,event)=>turns.push({text,event,at:Date.now()}),e=>errors.push(e));
+  t.after(()=>{qq.disconnect();server.close()});
+  server.on('connection',s=>{
+    peer=s;
+    s.on('message',raw=>{
+      const {action,echo}=JSON.parse(raw);
+      s.send(JSON.stringify({echo,retcode:0,data:action==='get_login_info'?{user_id:555555}:{online:true}}));
+    });
+  });
+  qq.connect({url:'ws://127.0.0.1:'+server.address().port,owner:'123456',groups:['444444','333333'],visitors:true,visitorWhitelist:['666666']});
+  await until(()=>qq.status()==='已连接');
+  function send(message,user_id=123456,group_id){
+    peer.send(JSON.stringify({post_type:'message',message_type:group_id?'group':'private',message_id:++seq,user_id,group_id,message}));
+  }
+  const start=Date.now();
+  send('第一段');send('访客',666666);
+  send('[CQ:at,qq=555555]',123456,444444);
+  send('别人的消息',777777,444444);send('别的群',123456,333333);
+  send('[CQ:at,qq=888888]给别人',123456,444444);
+  send('第一句群聊补充',123456,444444);
+  await until(()=>qq.waiting===3);
+  assert.ok(qq.ownerWaiting);
+  await sleep(8100);
+  send('第二段');send('访客补充',666666);send('第二句群聊补充',123456,444444);
+  await sleep(1150);
+  assert.equal(turns.length,0);
+  await until(()=>turns.length===3);
+  assert.ok(turns.every(x=>x.at-start>=9990&&x.at-start<11500));
+  assert.equal(turns.find(x=>x.event.kind==='owner').text,'第一段\n第二段');
+  assert.equal(turns.find(x=>x.event.kind==='visitor').text,'访客\n访客补充');
+  assert.equal(turns.find(x=>x.event.kind==='group').text,'第一句群聊补充\n第二句群聊补充');
+  send('新的一轮');await until(()=>qq.waiting===1);
+  qq.disconnect();assert.equal(qq.waiting,0);assert.deepEqual(errors,[]);
+});
+
+test('作品只走原机器人和主人的私聊，超时不重发',async t=>{
+  const server=new WebSocketServer({host:'127.0.0.1',port:0});
+  await once(server,'listening');
+  const received=[];
+  const qq=onebot(async text=>received.push(text),()=>{},{timeoutMs:200});
+  const sent=[];
+  t.after(()=>{qq.disconnect();server.close()});
+  server.on('connection',s=>s.on('message',raw=>{
+    const {action,params,echo}=JSON.parse(raw);
+    if(action==='send_private_msg'){sent.push(params);return}
+    const data=action==='get_login_info'?{user_id:555555}:{online:true};
+    s.send(JSON.stringify({retcode:0,echo,data}));
+  }));
+  qq.connect({url:'ws://127.0.0.1:'+server.address().port,owner:'123456'},false,true);
+  await until(()=>qq.status()==='已连接');
+  for(const socket of server.clients)socket.send(JSON.stringify({post_type:'message',message_type:'private',message_id:1,user_id:123456,message:'测试'}));
+  const work=(owner,bot)=>qq.sendWork(owner,bot,Buffer.from('sample'),{mime:'image/png'});
+  await assert.rejects(work('654321','555555'));
+  await assert.rejects(work('123456','666666'));
+  assert.equal((await work('123456','555555')).status,'unknown');
+  assert.equal(sent.length,1);assert.equal(sent[0].user_id,123456);
+  assert.deepEqual(received,[]);
 });

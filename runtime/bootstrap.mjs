@@ -5,7 +5,9 @@ import {atomicWriteJson as save,ensureInitializedDataDir} from '../companion-gat
 import {openMonthlyArchive} from './monthly-memory.mjs';
 
 export const root=resolve(import.meta.dirname,'..');
-const base=process.env.SOUL_TEST_DIR && process.env.SOUL_PROFILE==='test'?process.env.SOUL_TEST_DIR:resolve(root,'SoulCoreData');
+const base=process.env.SOUL_TEST_DIR && process.env.SOUL_PROFILE==='test'
+  ? process.env.SOUL_TEST_DIR
+  : (process.env.SOUL_DATA_DIR ? resolve(process.env.SOUL_DATA_DIR) : resolve(root,'SoulCoreData'));
 export const profile=process.env.SOUL_PROFILE||'fresh';
 if(!['fresh','test'].includes(profile)) throw Error('存档无效');
 export const dir=join(base,profile);

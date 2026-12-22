@@ -1,0 +1,12 @@
+{
+  "name": "companion-gate",
+  "displayName": "魂核 · Antigravity 0.2.23-ag.1",
+  "version": "0.2.23-ag.1",
+  "description": "魂核 0.2.23 Antigravity 移植版：NeroNet OneBot v11 直连、Antigravity 订阅窗口与 Nano Banana 内置生图、三路模型分工、5×9 外置性格包、识海分层记忆、首月职业里程碑、月记轨迹、豆包直连语音与完整交互式控制台。",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "打开魂核 0.2.23 控制面板，查看运行状态、QQ 连接与对话窗口",
+    "检查 NeroNet 网关与 Antigravity 订阅窗口绑定状态",
+    "调整魂核长期好感阶段、性格包九宫格、日程与 Nano Banana 试穿生图"
+  ]
+}

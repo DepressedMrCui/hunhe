@@ -1,3 +1,4 @@
+import {isMilestone,inWindow} from './milestones.mjs';
 import {join} from 'node:path';
 import {createHash} from 'node:crypto';
 import {read} from './bootstrap.mjs';
@@ -7,7 +8,7 @@ import {atomicWriteJson as save} from '../companion-gate/host/ag-paths.js';
 const minute=60000;
 const defaults={gap:60,life:2,career:1,help:1};
 const digest=text=>createHash('sha256').update(text).digest('hex').slice(0,20);
-export const eventRule=' events 是未讲的日常好坏事，careerEvents 是未讲的职业节点和到时目标。日历、月记和近期对话只作背景，不能重复报喜、诉苦或追问。只在自然时分享一件，必须同时返回对应的 eventId，未提则留空。目标没有结果，不能宣称成功或失败。仅在 contact.canHelp 为真且确实需要建议时，附 help（至多120字的可拒绝问题），关联本轮 eventId。求助问题由程序附在末尾，不写入 reply、task 或记忆。不得将未回应或拒绝当作失约、扣分依据。';
+export const eventRule=' events 是未讲的日常好坏事，careerEvents 是未讲的职业节点和到时目标。日历、月记和近期对话只作背景，不能重复报喜、诉苦或追问。只在自然时分享一件，必须同时返回对应的 eventId，未提则留空。目标没有结果，不能宣称成功或失败。milestone 是正在尝试的阶段任务，可说具体难处、取舍或请对方出主意，也能自己做。不要播报任务名、进度或安排。仅在 contact.canHelp 为真且确实需要建议时，附 help（至多120字的可拒绝问题），关联本轮 eventId。求助问题由程序附在末尾，不写入 reply、task 或记忆。不得将未回应或拒绝当作失约、扣分依据。';
 export const chatRule=' 优先回应当前消息，可以在 reply 中顺势提到候选事件并返回 eventId。用户主动说起候选也算已聊。若用户明确回应或拒绝 contact.pending 的问题，可附 helpResponse={"id":"原求助id","status":"answered或declined"}，换话题不算回答。';
 
 export function candidates(now,stories,tasks,nodes){
@@ -27,9 +28,9 @@ export function candidates(now,stories,tasks,nodes){
       list.push({id:'o-'+t.id,lane:'career',kind:t.resultKind,tag:t.title,time:t.time,
         text:t.outcome.slice(0,180),taskId:t.id});
     }
-    if(t.status!=='open')continue;
+    if(t.status!=='open'||isMilestone(t)&&!inWindow(now,t,tasks))continue;
     if(list.some(e=>e.taskId===t.id))continue;
-    list.push({id:'g-'+t.id,lane:'career',kind:'目标',tag:t.title,time:t.time,
+    list.push({id:'g-'+t.id,lane:'career',kind:'目标',tag:t.title,time:t.time,...(isMilestone(t)?{milestone:true}:{}),
       text:(t.description||t.title).slice(0,180),taskId:t.id});
   }
   return [...nodes,...list];
@@ -105,7 +106,7 @@ export function outreach(dir,now=Date.now,listTasks=()=>[],owner=()=>''){
     if(!row||!['answered','declined','closed'].includes(statusText))return false;
     row.status=statusText;store();return true;
   }
-  function prepare(ctx,out,active,latest){
+  function prepare(ctx,out,active,latest,composed=false){
     const offered=[...ctx.events,...ctx.careerEvents];
     // 没标 ID 时，只对原文完整出现的唯一长事件作兜底，不猜测短词或相近语义。
     const literal=offered.filter(x=>x.text.length>=12&&out.reply.includes(x.text));
@@ -114,7 +115,7 @@ export function outreach(dir,now=Date.now,listTasks=()=>[],owner=()=>''){
     const question=!event?.feedback&&typeof out.help==='string'?out.help.trim():'';
     const help=question&&question.length<=120&&event&&ctx.contact.canHelp&&latest.contact.canHelp?question:'';
     const base=out.reply.trim();
-    const reply=base+(event?.feedback&&!base.includes(event.text)?'\n'+event.text:'')+(help?'\n'+help:'');
+    const reply=base+(!composed&&event?.feedback&&!base.includes(event.text)?'\n'+event.text:'')+(help?'\n'+help:'');
     if(active&&(status(ctx.date).remainingMs||(out.eventId||literal.length)&&!event||out.help&&!help||
       state.history.some(x=>x.replyHash===digest(reply)&&now()-x.at<1440*minute)))return null;
     return {event,help,reply};

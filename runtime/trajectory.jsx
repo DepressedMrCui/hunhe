@@ -39,6 +39,7 @@ function Journal({value:v,records=[]}){
 
 export function Trajectory({s,run,go,request}){
   const today=s.date,month=today.slice(0,7);
+  const pendingMilestones=s.drafts.filter(d=>d.origin==='日程里程碑'&&d.kind==='task');
   const previous=new Date(Date.parse(month+'-01T00:00Z')-86400000).toISOString().slice(0,7);
   const [setup,init]=useState({month,occupation:'',description:'',progress:0});
   const [record,edit]=useState({kind:'建议',focus:'',text:'',date:today});
@@ -67,6 +68,8 @@ export function Trajectory({s,run,go,request}){
     <button className="primary" disabled={!setup.occupation.trim()} onClick={()=>act('start',setup,'已建立人生轨迹')}>确认职业起点</button>
   </article>;
   if(!v)return <article>{err||'正在读取月记…'}</article>;
+  const upcoming=[...pendingMilestones.map(d=>({id:d.id,waiting:true,date:d.value?.date,time:d.value?.time,title:d.value?.title})),...(v.upcoming??[])]
+    .sort((a,b)=>(a.date+' '+a.time).localeCompare(b.date+' '+b.time));
   const pending=v.target===v.month,closed=v.month<month,d=v.draft;
   const included=new Set(v.input?.records.map(r=>r.id));
   function choose(m){
@@ -76,15 +79,21 @@ export function Trajectory({s,run,go,request}){
   return <div className="trajectory">
     <article><div className="row"><h2 style={{margin:0}}>{career(v.current.career)}</h2><button onClick={()=>go('generate')}>生成日程</button></div>
       <progress max="1000" value={v.current.career.progress}/>
+      {v.current.background&&<p>起点与方向　{v.current.background}</p>}
+      <p>首月可在「生成草稿」随每日时段安排里程碑，也可以只补排。职业任务在「人工审核」批准后进入「待办与约定」。</p>
+      {!!upcoming.length&&<section>
+        <h3>日程里程碑 · 待审与未来 31 天</h3>
+        {upcoming.map(t=><p key={t.id}><button onClick={()=>go(t.waiting?'desk':'calendar')}>{t.waiting?'待审核':'已排期'}</button>　{String(t.date??'')}　{String(t.time??'')}　{String(t.title??'请检查草稿')}</p>)}
+      </section>}
       {v.head?<><p>已结算至 {v.head.month}，以下计划用于新对话与日程生成，已有日程保持原样。</p>
-        {v.head.plan.map((x,i)=><div key={i}>· {x}</div>)}</>:<p>{v.current.background}</p>}
+        {v.head.plan.map((x,i)=><div key={i}>· {x}</div>)}</>:null}
       <div className="row"><label>查看月份　<input type="month" value={v.month} min={v.start} max={month} onChange={e=>{const m=e.target.value;if(m>=v.start&&m<=month)choose(m)}}/></label>
       {v.month!==v.target&&<button onClick={()=>choose(v.target)}>待结算 · {v.target}</button>}
       {v.month!==month&&<button onClick={()=>choose(month)}>本月</button>}
       {v.head&&v.month!==v.head.month&&<button onClick={()=>choose(v.head.month)}>最近月记</button>}
       <button onClick={reload}>刷新</button></div>
       <label><input type="checkbox" checked={s.monthly} onChange={e=>act('automatic',{enabled:e.target.checked})}/> 月份结束后自动生成草稿 · 仅本次运行</label>
-      <small> 有记录时调用已配置模型，可能产生费用。审核前不改变职业。</small>
+      <small> 有记录时调用剧情生成模型，可能产生费用。审核前不改变职业。</small>
     </article>
     {err&&<p role="alert">{err}</p>}
     {v.journal?<article><Journal value={v.journal} records={v.records}/></article>:<>

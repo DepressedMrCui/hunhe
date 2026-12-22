@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "companion": {
+      "command": "node",
+      "args": ["${PLUGIN_ROOT}/mcp/hunhe-mcp-server.mjs"],
+      "env": {
+        "PLUGIN_ROOT": "${PLUGIN_ROOT}",
+        "PLUGIN_DATA": "${PLUGIN_DATA}"
+      }
+    }
+  }
+}

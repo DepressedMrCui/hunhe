@@ -35,8 +35,7 @@ window.__ModuleLoader__.load({
       const response = await fetch(apiPath + path, { method, signal,
         credentials:'same-origin', headers:{'X-Companion-UI':'1', ...(data ? {'Content-Type':'application/json'} : {})},
         body:data ? JSON.stringify(data) : undefined });
-      if (response.status === 404) throw new Error('魂核服务未挂载，请核对 DSH 测试配置。');
-      const result = await response.json();
+      const result = await response.json().catch(() => {throw new Error('服务响应异常 · HTTP '+response.status)});
       if (!response.ok) throw new Error(result.error || '请求失败');
       return result;
     }
@@ -827,11 +826,15 @@ window.__ModuleLoader__.load({
             h('button',{type:'button',disabled:!duplicate,onClick:() => {
               const dated = {...draft.dates}; delete dated[selected]; form.set('dates',dated);
             }},'恢复默认来源')),
-          day && h('div',null,fields(field('当日类型',day.dayType?.name,x => updateDay({...day,dayType:{...day.dayType,name:x}}),{list:'cg-day-types'}),
+          day && h('div',null,fields(field('当日类型（可自定义）',day.dayType?.name,x => updateDay({...day,dayType:{...day.dayType,name:x}}),{list:'cg-day-types'}),
+            h('label',{className:'cg-field'},h('span',null,'未归类时的负荷'),h('select',{value:day.dayType?.load??'',onChange:e=>{
+              const dayType={...day.dayType};
+              if(e.target.value)dayType.load=e.target.value;else delete dayType.load;
+              updateDay({...day,dayType});
+            }},...Object.entries({'':'沿用默认',high:'高压',normal:'普通',rest:'休息',none:'不计每小时变化'}).map(([key,label])=>h('option',{key,value:key},label)))),
             field('心情底色',day.mood,x => updateDay({...day,mood:x})),
             dayBias('日型精力偏移','energy'),dayBias('日型心情偏移','mood')),
-            h('datalist',{id:'cg-day-types'},['上班日','加班日','摸鱼日','宅家日','休息日','外出日','特别日',
-              '棚拍日','直播日','外景日','创作日','选购日'].map(name => h('option',{key:name,value:name}))),
+            h('datalist',{id:'cg-day-types'},[...new Set(Object.values(draft.dates??{}).map(d=>d.dayType?.name).filter(Boolean))].map(name => h('option',{key:name,value:name}))),
             h('div',{className:'cg-rows'},day.items.map((row,i) => h('div',{className:'cg-slot-row',key:i},
               field('开始',row.start,x => updateRow(i,'start',x),{placeholder:'09:00',required:true}),
               field('结束',row.end,x => updateRow(i,'end',x),{placeholder:'24:00',required:true}),
@@ -954,7 +957,7 @@ window.__ModuleLoader__.load({
       const fieldInput = field;
       const submit = (type,value) => event => {event.preventDefault(); void save(type,value);};
       const taskField = (key,value) => setTaskDraft(old => ({...old,[key]:value}));
-      const sources = {user:'用户相关',self:'角色自主',bond:'每日好感',career:'每月职业'};
+      const sources = {user:'用户相关',self:'角色自主',bond:'每日好感',career:'职业任务'};
       function newTask(source,parent) {
         setTaskDraft({date:selected,title:'',description:'',time:'',status:'open',source,
           parentId:parent?.id,parentTitle:parent?.title});
@@ -1130,31 +1133,40 @@ window.__ModuleLoader__.load({
           : h('div',null,
             selected === 'image' && h('label',{className:'cg-field',key:'生图服务类型'},h('span',null,'生图 API'),
               h('select',{value:flavor,onChange:event => edit('flavor',event.target.value)},
+                h('option',{value:'nanobanana'},'Antigravity 内置 Nano Banana（免外接 API）'),
                 h('option',{value:'openai'},'OpenAI 兼容'),
                 h('option',{value:'seedance'},'Seedance'))),
             selected === 'song' && h('label',{className:'cg-field',key:'唱歌服务类型'},h('span',null,'SUNO API'),
               h('select',{value:flavor,onChange:event => edit('flavor',event.target.value)},
                 h('option',{value:'openai'},'OpenAI 兼容（私人音色）'),
                 h('option',{value:'seedance'},'Seedance'))),
-            field('服务地址',part.base,value => edit('base',value),
+            !(selected === 'image' && flavor === 'nanobanana') && field('服务地址',part.base,value => edit('base',value),
               {placeholder:selected === 'delivery' ? 'http://127.0.0.1:3000'
                 : seedance || songSuno ? 'https://api.seedance.nz' : 'https://relay.example/v1'}),
-            field(part.hasKey ? '替换密钥（已保存）' : '密钥',part.key ?? '',value => edit('key',value),
+            !(selected === 'image' && flavor === 'nanobanana') && field(part.hasKey ? '替换密钥（已保存）' : '密钥',part.key ?? '',value => edit('key',value),
               {type:'password',autoComplete:'new-password'}),
-            part.hasKey && check('清空已保存密钥',!!part.clearKey,value => edit('clearKey',value)),
-            selected !== 'delivery' && h('label',{className:'cg-field',key:'模型'},h('span',null,'模型'),
+            !(selected === 'image' && flavor === 'nanobanana') && part.hasKey && check('清空已保存密钥',!!part.clearKey,value => edit('clearKey',value)),
+            selected !== 'delivery' && !(selected === 'image' && flavor === 'nanobanana') && h('label',{className:'cg-field',key:'模型'},h('span',null,'模型'),
               h('input',{value:part.model ?? '',onChange:event => edit('model',event.target.value),
                 ...(seedance ? {list:'seedance-models',placeholder:'zhenzhen-image-g-v2.5-lowprice'}
                   : songSuno ? {list:'suno-models',placeholder:'suno-generation'} : {})})),
+            selected === 'image' && flavor === 'nanobanana' && h('p',{className:'cg-muted'},'直接调用 Antigravity 内置 Nano Banana（image-generator），无需外部 API Key，自动附带人物基底三视图与服装/来图参考。'),
+            selected === 'image' && flavor === 'nanobanana' && fields(
+              h('label',{className:'cg-field',key:'分辨率'},h('span',null,'分辨率'),
+                h('select',{value:part.resolution ?? '2k',onChange:event => edit('resolution',event.target.value)},
+                  h('option',{value:'1k'},'1k'),h('option',{value:'2k'},'2k（推荐）'))),
+              h('label',{className:'cg-field',key:'比例'},h('span',null,'比例'),
+                h('select',{value:part.ratio ?? '1:1',onChange:event => edit('ratio',event.target.value)},
+                  ratioOptions.map(value => h('option',{key:value,value},value))))),
             seedance && h('datalist',{id:'seedance-models'},['zhenzhen-image-g-v2.5-lowprice',
-              'qwen-image-2.1-turbo','gpt-image-2.6'].map(id => h('option',{key:id,value:id}))),
+              'zhenzhen-image-g-v2.6-lowprice','qwen-image-2.1-turbo','gpt-image-2.6'].map(id => h('option',{key:id,value:id}))),
             songSuno && h('datalist',{id:'suno-models'},['suno-generation','suno-create-model']
               .map(id => h('option',{key:id,value:id}))),
             seedance && h('p',{className:'cg-muted'},'Base URL 不要带 /v1；常用模型：zhenzhen-image-g-v2.5-lowprice、' +
               'qwen-image-2.1-turbo、gpt-image-2.6（最终以密钥可用模型为准）。'),
-            songSuno && h('p',{className:'cg-muted'},'Base URL 不要带 /v1；模型填 suno-generation。' +
+            songSuno && h('p',{className:'cg-muted'},'Base URL 不要带 /v1；模型可填 suno。' +
               '这条链路只用歌词 + 曲风，不走私人音色，也不传 custom_model_id。'),
-            selected === 'image' && !seedance && field('输出尺寸',part.size,value => edit('size',value),
+            selected === 'image' && !seedance && flavor !== 'nanobanana' && field('输出尺寸',part.size,value => edit('size',value),
               {placeholder:'1024x1024 或 auto'}),
             seedance && fields(
               h('label',{className:'cg-field',key:'分辨率'},h('span',null,'分辨率'),
@@ -1172,7 +1184,7 @@ window.__ModuleLoader__.load({
             selected !== 'delivery' && h('p',{className:'cg-muted'},provider[selected]?.ready
               ? '这个 provider 已就绪，探针会把成品发到当前会话。'
               : seedance ? '还没配 API：填完 Seedance 服务地址与模型后保存（默认 1k / 1:1）。'
-              : songSuno ? '还没配 API：填完 Seedance 服务地址与 suno-generation 后保存（就绪只看地址 + 模型）。'
+              : songSuno ? '还没配 API：填完 Seedance 服务地址与音乐模型后保存。'
               : '还没配 API：填完服务地址与模型后保存。')),
         h('button',{type:'submit',className:'cg-primary'},'保存设置')));
     }
@@ -1350,7 +1362,8 @@ window.__ModuleLoader__.load({
       const [busy,setBusy] = useState(false);
       const pending = useRef(null);
       const running = useRef(false);
-      const [draft,setDraft] = useState({kind:'image',title:'',style:'',prompt:''});
+      const [draft,setDraft] = useState({kind:'image',title:'',style:'',prompt:'',schedule:true,deliver:false});
+      const useSchedule=draft.kind==='image'&&draft.schedule;
       const edit = (key,value) => setDraft(current => ({...current,[key]:value}));
       async function run(action) {
         if (running.current) return;
@@ -1400,12 +1413,12 @@ window.__ModuleLoader__.load({
           ' · SUNO ' + (creativeReady(provider,'song') ? '已就绪' + (provider.song.model ? '（' + provider.song.model + '）' : '') : '还没配 API') +
           ' · QQ 发送 ' + (provider?.delivery?.ready ? '已配置' : '还没配')
         : '正在读取 provider 状态…';
-      const originLabel = origin => ({auto:'自主（旧）',probe:'探针',manual:'手动',panel:'面板'}[origin] ?? origin);
+      const originLabel = origin => ({auto:'自主（旧）',probe:'探针',manual:'手动',panel:'面板',owner:'主人点图'}[origin] ?? origin);
       const tabs = {compose:'创作',works:'作品',references:'参考图',settings:'设置'};
       return h('div',{className:'cg-creative'},
         h('nav',{className:'cg-creative-nav','aria-label':'创作'},Object.entries(tabs).map(([key,label]) =>
           h('button',{key,type:'button','aria-pressed':tab===key,onClick:() => setTab(key),disabled:busy},label))),
-        h('p',{className:'cg-muted'},providerLine),
+        tab !== 'settings' && h('p',{className:'cg-muted'},providerLine),
         h(Status,{status}),
         tab === 'compose' && (settings && !ready
           ? card('还没配 API',
@@ -1420,7 +1433,8 @@ window.__ModuleLoader__.load({
             void run(async () => {
               const token = JSON.stringify(draft);
               if (pending.current?.token !== token) pending.current = {token,id:crypto.randomUUID()};
-              const result = await api('creation/jobs','POST',{...draft,operationId:pending.current.id});
+              const prompt=draft.prompt.trim()||(useSchedule?'按当前日程画一张自然的生活照。':'');
+              const result = await api('creation/jobs','POST',{...draft,prompt,schedule:useSchedule,operationId:pending.current.id});
               pending.current = null; edit('prompt',''); setTab('works');
               return '任务已受理 · ' + result.id.slice(0,8);
             });
@@ -1429,28 +1443,31 @@ window.__ModuleLoader__.load({
             h('button',{key,type:'button','aria-pressed':draft.kind===key,onClick:() => edit('kind',key)},label))),
           field('作品名（可选）',draft.title,title => edit('title',title),{maxLength:80}),
           draft.kind === 'song' && field('曲风（可选）',draft.style,style => edit('style',style),{maxLength:400}),
-          h('label',{className:'cg-field'},h('span',null,draft.kind === 'image' ? '画面要求' : '歌词'),
-            h('textarea',{value:draft.prompt,maxLength:5000,required:true,rows:8,onChange:event => edit('prompt',event.target.value)})),
-          draft.kind === 'image' && h('p',{className:'cg-muted'},'参考图默认采用「图 1 固定人物基底 + 图 2 衣柜服装 + 可选客串/场景」分工合成。'),
-          h('button',{type:'submit',className:'cg-primary',disabled:busy || !draft.prompt.trim()},'提交创作')))),
+          draft.kind === 'image' && check('按当前日程生图',draft.schedule,value=>edit('schedule',value)),
+          h('label',{className:'cg-field'},h('span',null,draft.kind === 'image' ? '画面要求'+(useSchedule?'（选填）':'') : '歌词'),
+            h('textarea',{value:draft.prompt,maxLength:5000,required:!useSchedule,rows:6,placeholder:useSchedule?'留空则根据此刻的活动和人物基底画一张生活照。':'',onChange:event => edit('prompt',event.target.value)})),
+          draft.kind === 'image' && h('p',{className:'cg-muted'},'主人在 QQ 私聊发图并要求生图时，优先使用固定人物基底和来图，完成后自动私发给主人。普通来图只临时参考。明确要求入柜或识别为标准服装三视图时才加入衣柜。'),
+          window.__SOUL__ && check('完成后通过当前 QQ 连接私发给主人',draft.deliver,value=>edit('deliver',value)),
+          h('p',{className:'cg-muted'},'提交会调用已配置的创作服务，可能产生费用。'),
+          h('button',{type:'submit',className:'cg-primary',disabled:busy || (!useSchedule&&!draft.prompt.trim())},'提交创作')))),
         tab === 'works' && card('作品记录',
           settings?.works && h('p',{className:'cg-muted'},'存放位置 ',h('code',null,settings.works)),
           jobs.length ? h('ul',{className:'cg-creative-history'},jobs.map(job => h('li',{key:job.id},
             h('div',null,h('strong',null,job.title),h('p',{className:'cg-muted'},
               creativeKinds[job.kind]+' · '+stamp(job.createdAt)+' · '+originLabel(job.origin)+
               ' · '+(creativeStatus[job.status] ?? job.status)+(job.error ? ' · '+job.error : '')+
-              (job.assetId ? ' · 已归档素材' : ''))),
+              (job.assetId ? ' · 已归档素材' : '')+(job.delivery?.error?' · '+job.delivery.error:''))),
             job.files.map(file => h('div',{className:'cg-row',key:file.index},
               String(file.mime).startsWith('image/') && h('a',{href:workURL(job,file),target:'_blank',rel:'noreferrer'},
                 h(SafeImage,{className:'cg-creative-thumb',src:workURL(job,file),name:job.title})),
               h('button',{type:'button',disabled:busy,onClick:() => void run(() => download(job,file))},'下载 '+file.name),
               h('a',{href:workURL(job,file),target:'_blank',rel:'noreferrer'},'预览'),
-              h('button',{type:'button',disabled:!!window.__SOUL__ || busy || !!job.deliveries[file.index] && job.deliveries[file.index].status !== 'failed',onClick:() => void run(async () => {
+              h('button',{type:'button',disabled:busy || !!job.deliveries[file.index] && job.deliveries[file.index].status !== 'failed',onClick:() => void run(async () => {
                 const result = await api('creation/send','POST',{jobId:job.id,index:file.index});
                 await loadJobs();
                 if (result.status !== 'submitted') throw new Error(result.error ?? 'QQ 上传仍待核对');
                 return 'QQ 文件上传已受理';
-              })},job.deliveries[file.index] ? ({submitted:'上传已受理',failed:'重新发送',unknown:'上传待核对',sending:'上传中'}[job.deliveries[file.index].status]) : '发到绑定 QQ'))))))
+              })},job.deliveries[file.index] ? ({submitted:'QQ 已受理',failed:'重新发送',unknown:'发送待核对',sending:'发送中'}[job.deliveries[file.index].status]) : '私发给主人'))))))
             : h('p',{className:'cg-muted'},'暂无作品。')),
         active && tab === 'references' && h(CreativeReferences,{run}),
         active && tab === 'settings' && h(CreativeSettings,{run}));
@@ -2086,7 +2103,7 @@ window.__ModuleLoader__.load({
       const [testError,setTestError] = useState('');
       useEffect(() => () => { if (audio?.url) URL.revokeObjectURL(audio.url); }, [audio]);
       async function test() {
-        setTesting(true); setTestError('');
+        setTesting(true); setTestError(''); setAudio(null);
         try {
           const result = await api('voice/preview','POST',{query:testText});
           if (result?.ok === false) throw new Error(result.error || '试听失败');
@@ -2096,10 +2113,15 @@ window.__ModuleLoader__.load({
         } catch (error) { setTestError(error.message); }
         finally { setTesting(false); }
       }
-      const draft = form.draft;
+      const draft = form.draft, direct = form.data?.direct;
+      const local = direct && draft?.doubaoUrl === 'http://127.0.0.1:8768';
+      const changed = JSON.stringify(draft)!==JSON.stringify(form.data?.values);
       return h(Frame,{form},draft && h('div',null,
         card('语音开关',
+          window.__SOUL__ && h('p',null,'主人在 QQ 私聊说「发条语音」或「想听听你的声音」即可点播。普通回复用文字，群聊和访客不发语音。'),
           check('启用语音',draft.enabled,x => form.set('enabled',x)),
+          window.__SOUL__ && check('允许她偶尔自己选用语音（含主动探针）',!!draft.spontaneous,x => form.set('spontaneous',x)),
+          window.__SOUL__ && h('p',{className:'cg-muted'},'自主语音适合安慰、晚安或分享惊喜。至少间隔 30 分钟和 6 条回复。明确点播不受间隔限制。说「别发语音」可暂停，重新点播后恢复。'),
           h('label',{className:'cg-field'},h('span',null,'引擎'),
             h('select',{value:draft.engine ?? 'auto',onChange:e => form.set('engine',e.target.value)},
               h('option',{value:'doubao'},'豆包复刻（推荐）'),
@@ -2107,15 +2129,21 @@ window.__ModuleLoader__.load({
               h('option',{value:'sapi'},'系统语音'),
               h('option',{value:'index-tts'},'IndexTTS'),
               h('option',{value:'voxd'},'voxd'))),
-          field('豆包服务地址',draft.doubaoUrl ?? '',x => form.set('doubaoUrl',x.trim()),{maxLength:200}),
+          h('p',{className:'cg-muted'},local?'已读取本机凭据，豆包模式直接调用火山引擎。仅将朗读台词和语气参数提交合成，按服务商规则计费。':'豆包模式需要独立语音服务。系统语音使用本机 Windows 音色。'),
+          !local && field('豆包服务地址',draft.doubaoUrl ?? '',x => form.set('doubaoUrl',x.trim()),{maxLength:200}),
+          local ? h('label',{className:'cg-field'},h('span',null,'豆包复刻音色'),
+            h('select',{value:draft.doubaoVoice==='doubao'?String(direct.defaultIndex):draft.doubaoVoice,onChange:e=>form.set('doubaoVoice',e.target.value)},
+              ...Array.from({length:direct.count},(_,i)=>h('option',{key:i,value:String(i+1)},'音色 '+(i+1)+(i+1===direct.defaultIndex?' · 配置默认':''))))) :
           field('豆包音色',draft.doubaoVoice ?? '',x => form.set('doubaoVoice',x.trim()),{maxLength:80}),
+          draft.engine==='voxd' && field('voxd 服务地址',draft.baseUrl,x=>form.set('baseUrl',x.trim()),{maxLength:200}),
           number('语速（负数更慢）',draft.doubaoRate,x => form.set('doubaoRate',x),-50,100,5),
           number('单条字数上限',draft.maxChars,x => form.set('maxChars',x),1,500),
           h('p',{className:'cg-muted'},'语速 -20 约慢 20%，-30 更慢；保存后立即生效，不用重启。')),
         card('试听',
+          h('p',{className:'cg-muted'},changed?'请先保存设置，再试听新音色。':'试听只在本机播放，不发送 QQ。'),
           field('试听文本',testText,x => setTestText(x),{maxLength:120}),
           h('div',{className:'cg-toolbar'},
-            h('button',{type:'button',onClick:test,disabled:testing},testing ? '合成中…' : '试听'),
+            h('button',{type:'button',onClick:test,disabled:testing||changed||!draft.enabled},testing ? '合成中…' : '试听'),
             testError && h('span',{className:'cg-note cg-error'},testError)),
           audio && h('div',null,
             h('audio',{src:audio.url,controls:true,autoPlay:true}),

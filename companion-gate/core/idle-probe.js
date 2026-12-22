@@ -6,11 +6,13 @@ export function createIdleProbe({ graceMs, periodMs, now = () => performance.now
     throw new RangeError('空闲缓冲须为非负毫秒，提问周期须为正毫秒');
   }
   let due = null;
+  let graceUntil = null;
   let running = null;
   let generation = 0;
     let pausedAt = null;
   return {
     get generation() { return generation; },
+    get pastGrace() { return graceUntil !== null && pausedAt === null && now() >= graceUntil; },
     remaining() { if (due === null) return null; const ref = pausedAt === null ? now() : pausedAt; return Math.max(0, Math.ceil(due - ref)); },   // paused => freeze remaining
     configure(options) {
       graceMs = options.graceMs;
@@ -27,17 +29,20 @@ export function createIdleProbe({ graceMs, periodMs, now = () => performance.now
         const delta = now() - pausedAt;
         pausedAt = null;
         if (due !== null) due += delta;
+        if (graceUntil !== null) graceUntil += delta;
       },
       get paused() { return pausedAt !== null; },
 activity() {
       generation++;
       due = null;
+      graceUntil = null;
       running?.abort();
     },
     // Capture generation before waiting for the host idle barrier.
     observeIdle(observedGeneration) {
       if (observedGeneration !== generation) return;
-      if (due === null) due = now() + graceMs + periodMs;
+      if (graceUntil === null) graceUntil = now() + graceMs;
+      if (due === null) due = graceUntil + periodMs;
     },
     begin() {
       // 暂停期间即使已经到点也不能开新回合：窗口/真人回合还在占用，

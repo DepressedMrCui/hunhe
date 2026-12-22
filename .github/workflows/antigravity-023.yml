@@ -1,0 +1,36 @@
+name: Publish SoulCore Antigravity 0.2.23-ag.1
+on:
+  push:
+    tags: ['v0.2.23-ag.1']
+permissions:
+  contents: write
+jobs:
+  publish:
+    if: github.repository == 'DepressedMrCui/hunhe' && github.actor == 'DepressedMrCui'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Verify the plugin branch and assemble tracked files
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$(git ls-remote https://github.com/DepressedMrCui/hunhe.git refs/heads/antigravity | cut -f1)"
+          test "$(jq -r .version plugin.json)" = "0.2.23-ag.1"
+          test "$(jq -r .version package.json)" = "0.2.23-ag.1"
+          test -s runtime/ui.js && test -s mcp/panel-app.html
+          mkdir dist
+          git archive --format=zip --prefix=Hunhe-0.2.23-ag.1-antigravity-oss/ -o dist/Hunhe-0.2.23-ag.1-antigravity-oss.zip HEAD
+          cp 魂核-0.2.23-Gemini角色生成模板.md dist/Hunhe-0.2.23-ag.1-Gemini-character.md
+          cp 魂核-0.2.23-Gemini月记生成模板.md dist/Hunhe-0.2.23-ag.1-Gemini-monthly.md
+          cd dist
+          unzip -tq Hunhe-0.2.23-ag.1-antigravity-oss.zip
+          sha256sum *.zip *.md > Hunhe-0.2.23-ag.1-SHA256SUMS.txt
+          sha256sum --strict -c Hunhe-0.2.23-ag.1-SHA256SUMS.txt
+      - name: Publish only the Antigravity tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create v0.2.23-ag.1 --repo DepressedMrCui/hunhe --target antigravity --verify-tag --latest=false \
+            --title "魂核 0.2.23-ag.1 · Antigravity 插件版" --notes-file .github/antigravity-023.md dist/*

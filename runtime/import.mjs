@@ -1,8 +1,9 @@
+import {proposals,pendingTasks} from './milestones.mjs';
 import {readFileSync,existsSync,writeFileSync,unlinkSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 import {join} from 'node:path';
 import {openLife} from '../companion-gate/providers/life.js';
-import {scheduleMinute as minutes} from '../companion-gate/features/schedule-mood.js';
+import {scheduleMinute as minutes,validateDayType} from '../companion-gate/features/schedule-mood.js';
 import {atomicWriteJson} from '../companion-gate/host/ag-paths.js';
 import {backup} from './backups.mjs';
 import {checkStories} from './events.mjs';
@@ -95,7 +96,6 @@ function cards(persona,role,previous){
 }
 const fields={persona:'intro identity appearance',month:'start end days',days:'days',stories:'days',
   tone:'id name description coreDrive social',stage:'stage stageTitle intimacyRule allowedStickers forbiddenStickers cells'};
-const types='上班日 加班日 休息日 宅家日 外出日 特别日 棚拍日 外景日 直播日 选购日 创作日 摸鱼日'.split(' ');
 function schedule(parts,current,warnings){
   const next=structuredClone(current),seen=new Set(),dates=new Set();
   const blocks=['month','days','stories'];
@@ -110,8 +110,9 @@ function schedule(parts,current,warnings){
       assert(!seen.has(kind+d),d+' 重复批次 '+kind);seen.add(kind+d);dates.add(d);
       const day=next.dates[d]??={};
       if(kind==='month'){
-        keys(row,'date dayType affect',d);keys(row.dayType,'name',d);
-        assert(shift(p.start,i)===d&&types.includes(row.dayType.name),d+' 月表日期乱序或日型不支持');
+        keys(row,'date dayType affect',d);keys(row.dayType,'name load',d);
+        assert(shift(p.start,i)===d,d+' 月表日期乱序');
+        validateDayType(row.dayType);
         day.dayType=row.dayType;
         if('affect' in row){
           keys(row.affect,'mood energy',d);
@@ -119,7 +120,7 @@ function schedule(parts,current,warnings){
           day.affect=row.affect;
         }else delete day.affect;
       }else if(kind==='days'){
-        keys(row,'date items',d);
+        keys(row,'date items milestone',d);
         assert(Array.isArray(row.items)&&row.items.length,d+' 时段为空');
         for(const [j,item] of row.items.entries()){
           keys(item,'start end activity detail',d);words(item,'start end activity',d);
@@ -214,7 +215,7 @@ function sample(rt,next,dates,warnings){
 }
 
 export const guide=()=>readFileSync(new URL('./角色生成模板.md',import.meta.url),'utf8');
-export function prepareImport(rt,text,preview=true){
+export function prepareImport(rt,text,preview=true,drafts=[]){
   const parts=parseParts(text),role=parts[0]?.role,warnings=new Set(),group={};
   assert(typeof role==='string'&&role.trim()===role&&role.length&&role.length<=60&&!/[\r\n]/.test(role),'请填写单行角色名');
   for(const p of parts){
@@ -233,18 +234,24 @@ export function prepareImport(rt,text,preview=true){
   const existing=file&&existsSync(file)?readFileSync(file,'utf8'):null;
   if(existing)warnings.add('同名自定义性格包将被替换 '+pack.id);
   const {dates,next}=schedule(parts,current,warnings);
+  const rows=(group.days??[]).flatMap(p=>p.days);
+  const milestones=rows.some(r=>r.milestone!==undefined)?
+    proposals(rows,next.dates,[...rt.calendar.listTasks(),...pendingTasks(drafts)],rt.modules.life.at()):[];
+  if(rows.length>=7&&!rows.some(r=>r.milestone))warnings.add('本批未提供职业里程碑。若有成长目标，可在导入后使用「生成草稿 → 补排里程碑」。');
   const tasks=group.stories?rt.calendar.listTasks().filter(t=>t.status==='open'):[];
   for(const batch of group.stories??[])for(const row of batch.days)checkStories(row.date,row.stories,tasks);
   const revision=rt.store.revision('life');
-  const stamp=createHash('sha256').update(JSON.stringify([parts,tasks,old,existing,revision,current,rt.bond.archetype(),rt.store.multipliers(),rt.pressure.settings().revision,daytypeTable()])).digest('hex');
+  const stamp=createHash('sha256').update(JSON.stringify([parts,milestones,tasks,old,existing,revision,current,rt.bond.archetype(),rt.store.multipliers(),rt.pressure.settings().revision,daytypeTable()])).digest('hex');
   const curves=preview?sample(rt,next,dates,warnings):[];
-  const summary={stamp,role,card:card?.personaFull,pack,curves,warnings:[...warnings],
+  const summary={stamp,role,milestones,card:card?.personaFull,pack,curves,warnings:[...warnings],
     replaced:dates.filter(d=>current.dates[d]),days:dates.map(date=>({date,...next.dates[date]}))};
   return {summary,old,card,pack,file,next,revision};
 }
 
-export async function commitImport(rt,api,{text,stamp}){
-  const {summary,old,card,pack,file,next,revision}=prepareImport(rt,text,false);
+export async function commitImport(rt,api,{text,stamp},review){
+  const {summary,old,card,pack,file,next,revision}=prepareImport(rt,text,false,review?.desk.drafts);
+  const previous=summary.milestones.length?rt.modules.life.settings():null;
+  assert(!previous||review,'缺少职业里程碑审核队列');
   assert(summary.stamp===stamp,'预检后内容或存档已变化，请重新预检');
   const files=[];
   if(card){
@@ -264,6 +271,14 @@ export async function commitImport(rt,api,{text,stamp}){
     if(next){
       const result=await api('PUT','/api/life',{revision,values:next});
       assert(result.status===200,result.data?.error||'日程保存失败');
+      if(previous){
+        try{review.stage(summary.milestones)}
+        catch(e){
+          const rollback=await api('PUT','/api/life',{revision:rt.store.revision('life'),values:previous});
+          assert(rollback.status===200,'里程碑保存失败，日程回滚失败，请恢复快照');
+          throw e;
+        }
+      }
     }
     return {snapshot,role:summary.role};
   }catch(error){
