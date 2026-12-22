@@ -1,5 +1,6 @@
 import React,{useState} from 'react';
 import './importer.css';
+import {dayLoads} from '../companion-gate/features/schedule-mood.js';
 
 function saveText(name,body){
   const a=document.createElement('a');
@@ -14,6 +15,7 @@ function Day({day,chart}){
       {[0,6,12,18,24].map(h=><text key={h} x={h*30-10} y={118}>{h}时</text>)}
       {['#12796f','#6551b4'].map((color,i)=><polyline key={i} fill="none" stroke={color} strokeWidth="2" points={chart.curve.map(v=>v[0]/2+','+(100-v[1+i])).join(' ')}/>)}
     </svg>
+    {day.dayType.load&&<p>日型负荷　{dayLoads[day.dayType.load]}（同名配置优先）</p>}
     {day.affect&&<p>日型偏移　心情 {day.affect.mood}　精力 {day.affect.energy}</p>}
     {day.items.map(t=><div key={t.start}>{t.start}–{t.end}　{t.activity}　{t.detail}</div>)}
     {day.stories?.map(x=><p key={x.id}>{x.time} · {x.kind} · {x.tag}　{x.text}<br/>心情 {x.delta.mood}　精力 {x.delta.energy}　半衰期 {x.halfLifeH} 小时</p>)}
@@ -58,11 +60,12 @@ export function Importer({request,s}){
     {p&&<><article><h2>3　审核 · {p.role}</h2>
       <p>本次包含 {[p.card&&'基础人格 0–2',p.days.length>0&&p.days.length+' 天日程',p.pack&&'完整性格包'].filter(Boolean).join('、')}。仅更新提供的模块，不清除记忆、好感和约定。</p>
       {p.replaced.length>0&&<p>已有排期将更新　{p.replaced.join('、')}</p>}
+      {!!p.milestones?.length&&<section><h3>职业里程碑 · 导入后另行审核</h3>{p.milestones.map(m=><p key={m.date}><b>{m.date}　{m.time}　{m.title}</b><br/>{m.description}</p>)}</section>}
       {p.warnings.map(w=><p key={w} className="caution">{w}</p>)}
       {p.card&&<details open><summary>合并后的人格卡 · 保留第 3 节起的基座</summary><div style={{whiteSpace:'pre-wrap'}}>{p.card}</div></details>}
       {p.days.map((day,i)=><Day key={day.date} day={day} chart={p.curves[i]}/>)}
     </article>{p.pack&&<Pack pack={p.pack}/>}
-    <article><h2>写入当前存档</h2><p>导入前会创建完整快照。新人物请使用空白档。确认后不会再进入逐条审批。</p>
+    <article><h2>写入当前存档</h2><p>导入前会创建完整快照。新人物请使用空白档。日程直接写入，职业里程碑另送人工审核。</p>
       {blocked?<p>请断开 QQ、暂停定时任务并等待当前任务结束后再导入。</p>:<button className="primary" onClick={()=>task(async()=>{
         const result=await request('/local/commitImport',{text,stamp:p.stamp});change('');done('已导入 '+result.role+'。导入前快照 '+result.snapshot);window.scrollTo(0,0);
       })}>已审核，创建快照并导入</button>}{err&&<p role="alert">{err}</p>}

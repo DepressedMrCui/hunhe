@@ -9,8 +9,7 @@ export const ownerToneHint = [
   '心里越受用，越按当前性格包与当前阶段格位自然流露；-1/-2 踩雷时按当前格位的心理转化收紧或表达委屈/防御；精力不足时句子更短。',
 ].join('\n');
 
-// 主人对话的被动恢复预算。2026-12-09：日心情上限从 8 提到 23（+15 点，
-// 约等于多给 15 次轻量评分机会）；小时上限同步放宽，避免一天只能回一点。
+// 主人对话的被动恢复预算，按上海本地整点、零点重置。
 const TONE_LIMITS = Object.freeze({
   hourMood:30,
   hourEnergy:3,
@@ -89,7 +88,8 @@ export function mountOwnerToneTool(ctx, {
       if (score <= -1 && energy > 0) energy = 0;
       const key = nowKey();
       const last = read();
-      const sameDay = last.date === key.date ? last : { date:key.date, hour:key.hour, hourMood:0, hourEnergy:0, dayMood:0, dayEnergy:0 };
+      const sameDay = last.date !== key.date ? {...key,hourMood:0,hourEnergy:0,dayMood:0,dayEnergy:0}
+        : last.hour===key.hour ? last : {...last,hour:key.hour,hourMood:0,hourEnergy:0};
       const room = (value, used, cap) => value > 0 ? Math.max(0, Math.min(value, cap - used)) : Math.max(value, -cap - used);
       // 单轮已经在上面夹到 ±3/±2；再给每个小时/每天一层被动预算，避免连聊刷满。
       mood = room(mood, sameDay.hourMood, TONE_LIMITS.hourMood);

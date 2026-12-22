@@ -31,11 +31,12 @@ const server=createServer(async(req,res)=>{
     const media=path==='/dsh-companion/api/creation/file'&&req.method==='GET';
     if(!media&&req.headers['x-companion-ui']!=='1')return json({error:'请从本机控制台操作'},403);
     let body='',size=0;req.setEncoding('utf8');
-    for await(const part of req){size+=Buffer.byteLength(part);if(size>(path==='/local/chat'?12*1024*1024:2097152))throw Error('请求过大');body+=part}
+    const maxMiB=path==='/local/chat'?12:path==='/dsh-companion/api/creation/assets'?6:2;
+    for await(const part of req){size+=Buffer.byteLength(part);if(size>maxMiB*1024*1024)throw Error('请求过大');body+=part}
     const data=body?JSON.parse(body):{};
     if(req.method==='POST'&&(path==='/local/stop'||path==='/local/restore')){
       const state=await engine.action('state');
-      if(state.busy)throw Error('请等待当前任务结束');
+      if(state.busy||state.creating)throw Error('请等待当前任务结束');
       if(path==='/local/restore'){
         if(state.bridge.active||state.automatic||state.daily||state.monthly)throw Error('请先断开 QQ 并暂停定时任务');
         restore(data.id);
@@ -44,7 +45,7 @@ const server=createServer(async(req,res)=>{
     }
     if(req.method==='POST'&&path.startsWith('/local/'))return json(await engine.action(path.slice(7),data));
     if(path==='/dsh-companion/api/bond/review'&&req.method==='POST')return json(await engine.action('generate',{kind:'review'}));
-    if(!path.startsWith('/dsh-companion/api/')||/\/(qq|bili|pet)(\/|$)|\/creation\/send|\/schedule\/generate/.test(path)||path.endsWith('/schedule/wizard')&&req.method!=='GET')return json({error:'独立版暂未开放此操作'},404);
+    if(!path.startsWith('/dsh-companion/api/')||/\/(qq|bili|pet)(\/|$)|\/schedule\/generate/.test(path)||path.endsWith('/schedule/wizard')&&req.method!=='GET')return json({error:'独立版暂未开放此操作'},404);
     const result=await engine.api(req.method,req.url,body?data:null);
     if(result.base64){res.writeHead(result.status,{'Content-Type':result.contentType});return res.end(Buffer.from(result.base64,'base64'))}
     json(result.data??{error:result.text||'接口无响应'},result.status);

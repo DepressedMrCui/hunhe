@@ -56,7 +56,9 @@ test('试查与正式聊天一致，跨范围隔离，日记须明确询问，�
   put('data/日记/测试.jsonl',{id:'day',时间:'2026-12-16 08:00',内容:'早上喝咖啡'});
   const w=openWhale({...binding,memoryDir});
   const trial=w.forChat(query,now,true),actual=w.forChat(query,now);
-  assert.equal(trial.facts.length,3);
+  assert.equal(trial.facts.length,6);
+  assert.equal(openWhale({...binding,memoryDir,memory:{limit:3}}).forChat(query,now).facts.length,3);
+  assert.equal(openWhale({...binding,memoryDir,memory:{limit:10}}).forChat(query,now).facts.length,7);
   assert.deepEqual(trial.facts.map(x=>x.id),actual.facts.map(x=>x.id));
   assert.ok(actual.facts.every(x=>/^r/.test(x.id)&&!x.match));
   assert.ok(trial.facts[0].match.words.includes('卖家→摊主'));
@@ -65,5 +67,5 @@ test('试查与正式聊天一致，跨范围隔离，日记须明确询问，�
   const disabled=openWhale({...binding,memoryDir,memory:{enabled:false}});
   assert.equal(disabled.forChat('最近发生了什么',now).diary.length,0);
   assert.equal(disabled.forChat(query,now).facts.length,0);
-  assert.equal(disabled.forChat(query,now,true).facts.length,3);
+  assert.equal(disabled.forChat(query,now,true).facts.length,6);
 });

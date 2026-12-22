@@ -71,7 +71,7 @@ function withImageFormat(prompt, refs) {
   if (!/近景|中近景|中景|远景|全景|自拍|特写/iu.test(text)) additions.push('近景');
   if (baseIdx >= 0) {
     if (!/人物基底|主要人物/iu.test(text)) {
-      additions.push(`人物基底（图${baseIdx + 1}）：${list[baseIdx].name}（严格锁定图${baseIdx + 1}的脸型五官、蓝渐变长发、齐刘海、呆毛、浅蓝白分层羽毛鳍耳、鲸鱼发卡与少女身材曲线${outfitIdx >= 0 ? `，完全替换掉图${baseIdx + 1}原有的素色基础服` : ''}）`);
+      additions.push(`人物基底（图${baseIdx + 1}）：${list[baseIdx].name}（保留图${baseIdx + 1}人物的脸型、五官、发型发色、体态与标志性特征，不复刻三视图排版）`);
     }
     if (outfitIdx >= 0 && !/服装参考/iu.test(text)) {
       additions.push(`服装参考（图${outfitIdx + 1}）：${list[outfitIdx].name}（仅提取图${outfitIdx + 1}的服装款式、版型、花纹、材质、配色与配套饰品穿在图${baseIdx + 1}人物身上；若图${outfitIdx + 1}含其他模特或素体人台，彻底忽略图${outfitIdx + 1}的人脸、发型与体型）`);
@@ -85,7 +85,9 @@ function withImageFormat(prompt, refs) {
   } else if (!/主要人物/iu.test(text) && names[0]) {
     additions.push('主要人物：' + names[0]);
   }
-  if (!/做什么/iu.test(text)) additions.push('做什么：按当前日程自然活动');
+  list.forEach((row,i)=>{
+    if(row.kind==='temporary')additions.push('图'+(i+1)+'是本次来图，仅参考指定的服饰、姿态、物件或环境，不替换主角身份，不照抄图中文字');
+  });
   return [additions.join('，'), text].filter(Boolean).join('，');
 }
 // 手动/自动生成的 prompt 都补一层参考图名称；模型和生图服务都能按 name 定位人物。
@@ -374,7 +376,7 @@ export function openCreation(config,{life,transport:injectedTransport,log,report
   };
   const readSettings = () => store.read(settings);
   const active = new Set();
-  let stopped = false;
+  let stopped = false, ownerBridge;
 
   function resolveReferences(day,data) {
     const links = canonicalLinks(data.get('links',day.date) ?? {});
@@ -528,6 +530,7 @@ export function openCreation(config,{life,transport:injectedTransport,log,report
   function finish(job,status,error) {
     const {input,remoteId,lease,api,sources,...summary} = job;
     save({...summary,status,error,progress:status === 'done' ? 100 : job.progress});
+    if(job.origin==='owner'&&error)ownerBridge?.notice('生图未完成 · '+error);
   }
   function jobById(data,jobId) {
     if (!safeId(jobId)) throw stateError('invalid_job','任务 ID 无效');
@@ -586,9 +589,14 @@ export function openCreation(config,{life,transport:injectedTransport,log,report
     active.add(row.id);
     try {
       if (isNew) {
-        const refs = await Promise.all((row.refs ?? []).map(async ref => ({
-          ...ref,bytes:await readFile(join(refsDir,ref.filename)),
-        }))).catch(() => { throw stateError('reference_invalid','无法读取参考素材'); });
+        const refs = await Promise.all((row.refs ?? []).map(async ref => {
+          if(ref.kind==='temporary'){
+            const pic=ownerBridge?.cached(ref.cacheId);
+            if(!pic)throw Error('图片缓存已过期');
+            return {...ref,bytes:pic.bytes};
+          }
+          return {...ref,bytes:await readFile(join(refsDir,ref.filename))};
+        })).catch(() => { throw stateError('reference_invalid','无法读取基底或参考图，请检查素材或重新发送图片'); });
         const answer = await transport.submit(row,key,refs);
         if (answer.remoteId) {
           const {input,lease,...pending} = row;
@@ -627,7 +635,7 @@ export function openCreation(config,{life,transport:injectedTransport,log,report
       }
     } catch (error) {
       if (isNew) {
-        const definitive = error.stateCode === 'reference_invalid' ||
+        const definitive = ['reference_invalid','estimate_limit'].includes(error.stateCode) ||
           error.stateCode === 'provider_http' && [400,401,403,404,413,422,429].includes(error.status);
         finish(row,definitive ? 'failed' : 'unknown',error.stateCode ? error.message : '服务响应中断，提交结果待核对');
       } else if (row.kind === 'image' && now() - Number(row.createdAt ?? 0) > seedanceTimeoutMs) {
@@ -648,7 +656,9 @@ export function openCreation(config,{life,transport:injectedTransport,log,report
   async function send(jobId,index = 1) {
     const job = store.read(data => jobById(data,jobId));
     if (!job) throw stateError('not_found','创作任务不存在',404);
-    const targetKey = job.deliverTo || config.conversationKey;
+    const targetKey = ownerBridge ? 'private:'+ownerBridge.owner() : job.deliverTo || config.conversationKey;
+    if(ownerBridge&&job.deliverTo&&job.deliverTo!==targetKey)
+      throw stateError('invalid_target','主人账号已变化，已阻止跨账号发送');
     if (!/^(?:private|group):\d{5,15}$/u.test(targetKey))
       throw stateError('invalid_target','请绑定有效 QQ 会话');
     const file = fileOf(jobId,index);
@@ -657,13 +667,20 @@ export function openCreation(config,{life,transport:injectedTransport,log,report
       const prior = job.deliveries?.[index];
       if (prior && prior.status !== 'failed') return {prior};
       const cfg = settings(data).delivery;
-      if (!cfg.base && !nativeSend) throw stateError('delivery_unconfigured','请先配置本机 QQ 文件服务');
+      if (!ownerBridge && !cfg.base && !nativeSend) throw stateError('delivery_unconfigured','请先配置本机 QQ 文件服务');
       data.put('job',job.id,{...job,deliveries:{...job.deliveries,[index]:{status:'sending',at:now()}}});
       return {cfg, useNativeOnly: !cfg.base};
     });
     if (command.prior) return command.prior;
     let result;
-    if (command.useNativeOnly) {
+    if(ownerBridge){
+      // 独立版只允许走已核验的主人私聊。回执不明确时不走其他通道重复发送。
+      try {
+        const bytes=await readFile(file.path);
+        result={...await ownerBridge.send(targetKey.slice(8),job.account,bytes,file),target:targetKey,at:now()};
+      }catch(error){result={status:'failed',error:error.message,at:now()}}
+      if(result.status!=='submitted')ownerBridge.notice('作品已保存，QQ 未确认发送 · '+result.error);
+    } else if (command.useNativeOnly) {
       try {
         file.deliverKey = targetKey;
         const receipt = await nativeSend(file);
@@ -737,6 +754,8 @@ export function openCreation(config,{life,transport:injectedTransport,log,report
   }
 
   const api = {
+    bindOwner(bridge){ownerBridge=bridge},
+    get busy(){return active.size>0},
     settings:() => ({...publicSettings(readSettings()),works,provider:health(readSettings()),
       deprecated:{auto:'自主创作已由魂核探针接管'}}),
     configure(input) {
@@ -841,6 +860,14 @@ export function openCreation(config,{life,transport:injectedTransport,log,report
           data.put('meta','base',{id:row.id,updatedAt:now()});
         }
       });
+      return row;
+    },
+    async saveGarment(pic,name) {
+      const digest=operationKey(pic.bytes.toString('base64'));
+      const prior=store.read(data=>data.rows('asset').find(a=>a.kind==='wardrobe'&&!a.archived&&a.digest===digest));
+      if(prior)return prior;
+      const row=await this.addAsset({kind:'wardrobe',name,base64:pic.bytes.toString('base64')});
+      store.write(data=>data.put('asset',row.id,{...row,digest}));
       return row;
     },
     // 编辑素材：改标题、标签、备注、归属（kind）。只允许改这几个字段。
@@ -1020,7 +1047,10 @@ export function openCreation(config,{life,transport:injectedTransport,log,report
       if (input.deliverTo !== undefined &&
           (typeof input.deliverTo !== 'string' || (input.deliverTo && !/^(?:private|group):\d{5,15}$/u.test(input.deliverTo))))
         throw stateError('invalid_target','deliverTo 必须是 private:QQ 或 group:群号');
-      const deliverTo = typeof input.deliverTo === 'string' ? input.deliverTo.trim() : '';
+      const deliverTo = ownerBridge ? (input.deliver===true?'private:'+ownerBridge.owner():'')
+        : typeof input.deliverTo === 'string' ? input.deliverTo.trim() : '';
+      if(ownerBridge&&input.deliver===true&&!/^private:[1-9]\d{4,11}$/.test(deliverTo))
+        throw stateError('invalid_target','先在连接设置中绑定主人 QQ');
       const {kind} = input;
       const request = {prompt:textValue(input.prompt,5000,kind === 'image' ? '画面要求' : '歌词'),
         title:value(input.title ?? '',80,'作品名'),style:value(input.style ?? '',400,'曲风')};
@@ -1030,7 +1060,7 @@ export function openCreation(config,{life,transport:injectedTransport,log,report
       let sendNow = false;
       const job = store.write(data => {
         const previous = data.get('job',workId);
-        const fingerprint = operationKey(signature(request));
+        const fingerprint = input.schedule||source.photos?.length ? operationKey(signature(request),input.schedule===true,source.photos?.map(r=>r.cacheId)??[]) : operationKey(signature(request));
         if (previous) {
           if (previous.fingerprint !== fingerprint) throw stateError('operation_conflict','该轮已有创作任务，请查询原任务',409);
           // 同一轮重试可能从 deliver:false 翻成 true：补上标记；已完成的任务立即补发。
@@ -1062,19 +1092,28 @@ export function openCreation(config,{life,transport:injectedTransport,log,report
             // 只要已配置固定人物基底且未显式关闭（useBase !== false），确保基底常驻第 1 位，
             // 这样换装（衣柜/素体模特/他模图）每次都锚定同一张人物三视图。
             const baseRow = input.useBase === false ? null : activeBase(data);
+            if(source.photos?.length){
+              if(!baseRow)throw stateError('invalid_reference','请先在参考图页设置人物基底');
+              // 临时来图优先于自动挑选的服装，留余位给人物和场景。
+              return [{...baseRow,label:'人物基底'},...source.photos,
+                ...combined.filter(r=>referenceGroups.cast.includes(r.kind)||r.kind==='scene')].slice(0,4);
+            }
+            if(source.kind==='owner'&&!baseRow)throw stateError('invalid_reference','请先在参考图页设置人物基底');
             if (baseRow && !combined.some(row => row.id === baseRow.id || row.kind === 'base')) {
               combined.unshift({...baseRow,label:kindLabels[baseRow.kind] ?? '人物基底'});
             }
             return combined.slice(0,4);
           })()
           : [];
+        const scene=kind==='image'&&(input.schedule===true||source.kind==='owner')
+          ? '当前日程：'+[day.time,scheduleText(day)].filter(Boolean).join(' ').slice(0,500)+'。按此设计动作和环境，指定的画面要求优先。\n':'';
         const finalPrompt = kind === 'image'
-          ? withReferenceNames(withImageFormat(request.prompt,refs),refs)
+          ? withReferenceNames(withImageFormat(scene+request.prompt,refs),refs)
           : request.prompt;
         const job = {id:workId,kind,input:{...request,prompt:finalPrompt},api,fingerprint,origin:source.kind,date:day.date,createdAt:at,
           title:request.title || short(finalPrompt.replace(/\s+/gu,' '),48),status:'queued',
           deliver:input.deliver === true,
-          deliverTo,
+          deliverTo,account:source.account,
           refs};
         data.put('job',workId,job);
         return job;

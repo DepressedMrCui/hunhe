@@ -12,7 +12,7 @@ process.env.SOUL_TEST_DIR=mkdtempSync(join(tmpdir(),'soul-test-'));
 const {bootstrap}=await import('../runtime/bootstrap.mjs');
 const rt=await bootstrap();
 const {engine}=await import('../runtime/engine.mjs');
-const e=engine(rt);
+const e=engine(rt,{qqWaitMs:25});
 const day=rt.modules.life.at().date;
 let result,requests=[];
 const server=createServer(async(req,res)=>{

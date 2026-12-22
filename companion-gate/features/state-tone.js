@@ -211,9 +211,6 @@ export function replyDirective(mood, energy, stage = 2, packId = DEFAULT_TONE_PA
   const grid = toneGridForStage(stage, packId, opts);
   const cell = cellOf(m.key, e.key, grid.stage, grid.packId, opts);
   const moodPoints = valid(mood), energyPoints = valid(energy);
-  const stickerHint = cell?.stickers?.length
-    ? `推荐表情（可选，将一个标签放在 reply 末尾，程序负责转换，不调用工具）：${cell.stickers.map((s) => `[表情: ${s}]`).join(' / ')}`
-    : '本格建议纯文字回应，不强行发表情';
   return [
     '【本轮回话规则（动态锁定）】',
     grid.coreDrive ? '核心心理驱动：'+grid.coreDrive : '',
@@ -227,7 +224,6 @@ export function replyDirective(mood, energy, stage = 2, packId = DEFAULT_TONE_PA
       `3. 本格雷点：${cell.avoid}`,
       `4. 行为规范：${cell.do}`,
       `5. 话术与硬约束：${cell.say}`,
-      `6. 表情引导：${stickerHint}${grid.forbiddenStickers.length ? `（本阶段禁用：${grid.forbiddenStickers.join('、')}）` : ''}`,
     ] : []),
     '执行要求：先在心里走完「需求 → 性格转化 → 动作 → 话术」四步，再用自然口语发出去；非「亢奋 + 旺盛」格位绝不连发刷屏，一句话能说完不拆句。',
   ].join('\n');

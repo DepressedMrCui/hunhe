@@ -34,7 +34,7 @@ test('仅解析安全图片和表情编号，拒绝任意文件、内网地址�
   }
 });
 test('模拟 NeroNet 收图、独立看图、原路发送和本地聊天',async t=>{
-  const e=engine(await bootstrap()),sent=[],calls=[],gets=[],vision=[];
+  const e=engine(await bootstrap(),{qqWaitMs:25}),sent=[],calls=[],gets=[],vision=[];
   let socket,badVision=false;
   const api=createServer(async(req,res)=>{
     let raw='';for await(const chunk of req)raw+=chunk;
@@ -46,7 +46,7 @@ test('模拟 NeroNet 收图、独立看图、原路发送和本地聊天',async 
       out={description:'一张白底图'};
     }else{
       calls.push(JSON.parse(input));
-      out={reply:'看到了[表情: 盯]'};
+      out=JSON.parse(input).context.channel?{reply:'笑得眼泪都出来了！',sticker:{name:'偷笑',emotion:'大笑'}}:{reply:'看到了[表情: 盯]'};
     }
     res.end(JSON.stringify({choices:[{message:{content:JSON.stringify(out)}}]}));
   });
@@ -71,7 +71,7 @@ test('模拟 NeroNet 收图、独立看图、原路发送和本地聊天',async 
     assert.fail('等待消息超时 '+(await state()).lastError);
   }
   const addr='127.0.0.1:'+api.address().port;
-  const cfg={model:'text',url:'http://'+addr+'/v1',qqUrl:'ws://'+addr,owner:'123456',groups:'444444',visitors:true,priceIn:0,priceOut:0,temperature:0.5,key:'text-secret'};
+  const cfg={model:'text',url:'http://'+addr+'/v1',qqUrl:'ws://'+addr,owner:'123456',groups:'444444',visitors:true,visitorWhitelist:'888888',priceIn:0,priceOut:0,temperature:0.5,key:'text-secret'};
   async function connect(options={}){
     await e.action('configure',{...cfg,...options});await e.action('connect');await wait(async()=>(await state()).qq==='已连接');
   }
@@ -79,13 +79,16 @@ test('模拟 NeroNet 收图、独立看图、原路发送和本地聊天',async 
   const done=n=>wait(async()=>sent.length===n&&!(await state()).busy);
   await connect();
   await t.test('纯图走 get_image，超过旧帧上限仍能收取。未点名、重复或补发消息不取图',async()=>{
+    send(20,[image],{user_id:88888,sub_type:'friend'});
+    send(21,[image],{user_id:777777,sub_type:'group',sender:{group_id:444444}});
     send(2,[image],{neronet_backfill:true});send(3,[image],{message_type:'group',group_id:444444});
     send(1,[image]);send(1,[image]);await done(1);
     assert.deepEqual(gets,['one.png']);assert.equal(vision.length,0);
+    assert.deepEqual((await e.action('socialView',{kind:'visitor'})).rooms,[]);
     const row=(await state()).windows.owner[0];
     assert.equal(cachedImage(row.images[0].id).bytes.toString('base64'),png);
     assert.match(calls[0].visual,/未启用/);
-    assert.equal(sent[0].message[1].type,'face');assert.equal(sent[0].message[0].data.text,'看到了');
+    assert.equal(sent[0].message.length,1);assert.equal(sent[0].message[0].data.text,'看到了');
   });
   const opts={visionUrl:cfg.url+'/eyes',visionModel:'eyes'};
   await connect(opts);
@@ -101,11 +104,11 @@ test('模拟 NeroNet 收图、独立看图、原路发送和本地聊天',async 
     assert.equal(vision.length,1);
   });
   await t.test('群聊和访客纯表情，默认不外发原图，使用同名本地贴图',async()=>{
-    mkdirSync(join(dir,'stickers'),{recursive:true});writeFileSync(join(dir,'stickers','盯.png'),Buffer.from(png,'base64'));
+    mkdirSync(join(dir,'stickers'),{recursive:true});writeFileSync(join(dir,'stickers','偷笑.png'),Buffer.from(png,'base64'));
     send(6,[{type:'mface',data:{summary:'开心',file:'base64://'+png}}],{user_id:888888});await done(4);
     assert.match(calls.at(-1).message,/开心/);assert.equal(sent.at(-1).user_id,888888);
     assert.equal(sent.at(-1).message[1].data.file,'base64://'+png);
-    send(7,'[CQ:at,qq=555555][CQ:sticker,file=one.png]',{message_type:'group',group_id:444444});await done(5);
+    send(7,'[CQ:at,qq=555555][CQ:sticker,file=one.png]',{message_type:'group',group_id:444444,user_id:888888});await done(5);
     assert.equal(sent.at(-1).group_id,444444);assert.equal(vision.length,1);
     const group=await e.action('socialView',{kind:'group'});
     assert.ok(group.messages.every(m=>m.images[0].id));

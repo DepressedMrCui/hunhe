@@ -8,8 +8,14 @@ import { rankMemories } from '../core/memory-rank.js';
 
 const bundled = fileURLToPath(new URL('../data/whale/', import.meta.url));
 const dayMs = 86400000;
-const resultCap = 5;
+const resultCap = 10;
 const frozenResultCap = 2;
+// 本机调试元数据单独携带，不参与 JSON 序列化，也不需要开启预览绕过召回开关。
+export const recallInfo=Symbol('recallInfo');
+function explain(fact,row,match){
+  const store=row.kind==='career-month'?'monthly':row.kind==='external-diary'?'external':row.managed?'local':'graph';
+  return Object.defineProperty(fact,recallInfo,{value:{store,match}});
+}
 const read = file => readFileSync(file, 'utf8').replace(/^\uFEFF/u, '');
 const hash=data=>createHash('sha256').update(JSON.stringify(data)).digest('hex');
 function timestamp(value) {
@@ -23,7 +29,7 @@ function timestamp(value) {
 // read-only during search, and never follows graph edges across the selected
 // scope. Callers batch-record returned hit ids through memory-graph after the
 // search returns, so the recall path itself never pays for a disk write.
-export const memoryDefaults = { enabled:true, limit:3, diaryLimit:3, days:7, graphHops:2,
+export const memoryDefaults = { enabled:true, limit:6, diaryLimit:3, days:7, graphHops:2,
   associationEnabled:true, associationLimit:2, associationRules:defaultAssociationRules };
 
 function formatFact(row, now) {
@@ -150,8 +156,9 @@ export function openWhale({ roleId = '小鲸鱼', conversationKey, memoryDir, me
       return picked.map(id => {
         const {record,words,tag,rare}=stats.get(id);
         const fact=formatFact(record,now);
-        if(preview)fact.match={words,tag,rare,score:Number(scores.get(id).toFixed(3))};
-        return fact;
+        const match={words,tag,rare,score:Number(scores.get(id).toFixed(3))};
+        if(preview)fact.match=match;
+        return explain(fact,record,match);
       });
     },
     recall(queries, now = Date.now(), preview = false) {
@@ -167,24 +174,54 @@ export function openWhale({ roleId = '小鲸鱼', conversationKey, memoryDir, me
       if (!cues.length) return {...empty, status:'no-cues'};
       const limit = Math.max(1,Math.min(associationMax,associationLimit));
       const association = associationMatches(visibleRecords(readGraph(), true),cues,limit).map(({record,level,matchedCues}) =>
-        ({...formatFact(record,now),level,matchedCues}));
+        explain({...formatFact(record,now),level,matchedCues},record,{words:matchedCues}));
       return {...empty, association, cues, status:association.length ? 'associated' : 'no-match'};
     },
     // 试查与聊天走同一入口。只有明确询问近期生活才追加日记。
-    forChat(query, now = Date.now(), preview = false) {
-      const recall = adapter.recall([query],now,preview);
+    forChat(query, now = Date.now(), preview = false, clues) {
+      let recall = adapter.recall([query],now,preview);
       const month=requestedMonth(query,now);
       if(month&&(preview||enabled)){
         const row=month==='latest'?months().sort((a,b)=>b.month.localeCompare(a.month))[0]:months().find(x=>x.month===month);
         recall.facts=recall.facts.filter(x=>x.kind!=='career-month');
         recall.association=recall.association.filter(x=>x.kind!=='career-month');
         if(row){
-          recall.facts=[formatFact(row,now),...recall.facts].slice(0,Math.min(factLimit,resultCap));
+          recall.facts=[explain(formatFact(row,now),row),...recall.facts].slice(0,Math.min(factLimit,resultCap));
           recall.association=[];
         }
         recall.status=recall.facts.length?'direct':recall.association.length?'associated':'no-match';
       }
       const wantsDiary = /(?:近期|这几天|最近|这两天|昨天|今天).{0,8}(?:日记|发生了什么|发生过什么|有什么事|过得怎么样|做了什么|干了什么|忙什么)|(?:看看|读读|翻翻|说说).{0,4}日记/u.test(cleanText(query));
+      if(enabled&&scope==='private'&&clues&&!month&&!wantsDiary){
+        // 当前句优先。追问缺少检索线索时，再从同一窗口最近的来信中找一个话题。
+        if(!recall.facts.length&&!recall.association.length&&
+          /然后|后来|接着|上次|刚才|之前|刚刚|还记得|还有呢|接下来|继续|[这那哪][个件天次里些]|[它他她]|怎么了|为什么|呢[？?。！!]*$/u.test(query.trim())){
+          for(const clue of clues.slice(0,3)){
+            const prior=adapter.recall([clue],now,preview);
+            if(prior.facts.length){
+              recall={...prior,facts:prior.facts.slice(0,2),followUp:true};
+              break;
+            }
+          }
+        }
+        // 只补本机已写入的私有事实，不主动展开外部库、日记、月记或旧约定。
+        const hits=[...recall.facts,...recall.association];
+        const room=Math.min(2,Math.min(resultCap,factLimit)-hits.length);
+        if(room>0&&!memoryDir&&localMemory){
+          const used=new Set(hits.map(x=>x.id));
+          const nodes=readGraph().nodes.filter(row=>{
+            const age=now-timestamp(row?.createdAt);
+            return age>=0&&age<dayMs&&visible(row)&&row.scope!=='public'&&
+              typeof row.id==='string'&&!used.has(row.id)&&typeof row.text==='string'&&
+              !row.archived&&!row.frozen&&row.active!==false&&!row.supersededBy&&!row.已被取代&&
+              (!row.layer||row.layer==='L1')&&row.kind==='发生时'&&
+              !['已取消','已过期','已完成','archived','cancelled','done'].includes(row.state)&&
+              !/^约定 \d{4}-\d\d-\d\d /u.test(row.text);
+          });
+          recall.recentFacts=nodes.reverse().sort((a,b)=>timestamp(b.createdAt)-timestamp(a.createdAt))
+            .slice(0,room).map(row=>explain(formatFact(row,now),row));
+        }
+      }
       return {...recall, diary:wantsDiary ? adapter.recent(now,undefined,preview) : []};
     },
     recent(now = Date.now(), limit = diaryLimit, preview = false, explicit = false) {
@@ -206,10 +243,10 @@ export function openWhale({ roleId = '小鲸鱼', conversationKey, memoryDir, me
           ? localMemory.memoryStats().recentL2
           : localMemory.memory({layer:'L2'});
         base.push(...saved.filter(row => row.createdAt <= now && row.createdAt >= now - days * dayMs)
-          .map(row => ({at:row.createdAt,text:row.text.slice(0,200),sourceRef:row.sourceRef,id:row.id ?? null})));
+          .map(row => ({at:row.createdAt,text:row.text.slice(0,200),sourceRef:row.sourceRef,id:row.id ?? null,managed:true})));
       }
       return base.sort((a,b) => b.at-a.at).slice(0,Math.min(limit,diaryLimit))
-        .map(({text,sourceRef,id}) => ({text,sourceRef,id}));
+        .map(row=>explain({text:row.text,sourceRef:row.sourceRef,id:row.id},row.managed?row:{kind:'external-diary'}));
     },
   };
   return adapter;

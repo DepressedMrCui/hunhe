@@ -76,7 +76,7 @@ test('共享间隔、未回复保护、重启去重和独立配额',()=>{
   assert.equal(p.status('2027-03-01').canHelp,true);
 });
 test('聊天提及不虚增主动联系，求助可婉拒，职业成果会去重，冷却无需推理',async t=>{
-  const rt=await bootstrap(),e=engine(rt),date=rt.modules.life.at().date;
+  const rt=await bootstrap(),e=engine(rt,{qqWaitMs:25}),date=rt.modules.life.at().date;
   const requests=[];
   let respond=()=>({reply:'嗯'});
   const server=createServer(async(req,res)=>{

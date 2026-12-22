@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { moodFromSchedule, scheduleMinute as minutes, storiesAt as storiesAtMinute,
-  storyKinds, storyTags, daySummary } from '../features/schedule-mood.js';
+  storyKinds, scheduleLabel, validateDayType, daySummary } from '../features/schedule-mood.js';
 import { readMultipliers } from '../features/multipliers.js';
 
 const defaultFile = new URL('../data/life.json', import.meta.url);
@@ -22,6 +22,7 @@ const keepLegacy = (previousRows, row) =>
   Array.isArray(previousRows) && previousRows.some(old => old?.id === row?.id && sameDelta(old?.delta, row?.delta));
 
 function validateDay(day, {strictPoints = false, previousDay = null} = {}) {
+  if(day?.dayType?.load!==undefined)validateDayType(day.dayType);
   if (!Array.isArray(day?.items) || day.items.length > 96) throw new Error('日程缺少 items 或时段过多');
   if (day.affect != null && ['mood','energy'].some(key => Object.hasOwn(day.affect,key) &&
       (!Number.isFinite(day.affect[key]) || Math.abs(day.affect[key]) > 30)))
@@ -65,7 +66,7 @@ function validateDay(day, {strictPoints = false, previousDay = null} = {}) {
     for (const story of day.stories) {
       const strict = strictPoints && !keepLegacy(previousDay?.stories, story);
       if (typeof story?.id !== 'string' || !story.id.trim() || ids.has(story.id) ||
-          !clock.test(story.time ?? '') || !storyKinds.includes(story.kind) || !storyTags.includes(story.tag) ||
+          !clock.test(story.time ?? '') || !storyKinds.includes(story.kind) || !scheduleLabel(story.tag) ||
           typeof story.text !== 'string' || [...story.text.trim()].length < 20 || [...story.text.trim()].length > 40 || !story.delta ||
           typeof story.delta !== 'object' || Array.isArray(story.delta) ||
           !['mood','energy'].some(key => Object.hasOwn(story.delta,key)) ||
@@ -165,7 +166,7 @@ export function openLife(options = {}) {
       previous, storiesEnabled ? day.stories ?? [] : [],
       storiesEnabled && previous !== day ? previous.stories ?? [] : [], multipliers());
     return { date, time, zone, minute, current, next, day, mood, energy:mood.energyPoints,
-      stories:storiesAtMinute(day, minute),
+      storiesEnabled, stories:storiesAtMinute(day, minute),
       remaining: current ? minutes(current.end) - minute : next ? minutes(next.start) - minute : 1440 - minute };
   }
   return {

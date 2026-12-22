@@ -98,6 +98,7 @@ async function json(fetch,url,key,body,timeout = 120_000,extra = {}) {
 function estimateAmount(answer) {
   const raw = answer?.amount ?? answer?.data?.amount ?? answer?.usage?.amount ??
     answer?.data?.usage?.amount ?? answer?.estimate?.amount;
+  if(raw==null||raw==='')return null;
   const amount = Number(raw);
   return Number.isFinite(amount) ? amount : null;
 }
@@ -195,7 +196,7 @@ async function seedanceSubmit(fetch,log,job,key,refs) {
     if (typeof answer?.url !== 'string' || !answer.url)
       throw stateError('invalid_response','参考图上传失败：服务未返回 URL');
     images.push(answer.url);
-    log('[creation] seedance 参考图已上传 ' + ref.filename + ' → ' + answer.url.slice(0,72) + '…');
+    log('[creation] 已上传参考图 '+images.length);
   }
   const payload = seedanceBody(api,prompt,images);
   const estimate = await json(fetch,api.base + '/v1/image/generations/estimate',key,payload,
@@ -207,9 +208,12 @@ async function seedanceSubmit(fetch,log,job,key,refs) {
     ' ratio=' + payload.metadata.ratio + ' refs=' + images.length);
   const maxCost = Number(api.maxCost);
   const limit = Number.isFinite(maxCost) && maxCost > 0 ? {'x-max-cost':String(maxCost)} : {};
+  if(maxCost>0&&(amount===null||amount<0||amount>maxCost||estimate.estimate_available===false||
+    !['¥','￥','CNY','RMB'].includes(currency)))
+    throw stateError('estimate_limit','未获得限额内的人民币报价，未提交生图');
   const answer = await json(fetch,api.base + '/v1/image/generations',key,payload,120_000,
     {...seedanceHeaders,...limit});
-  const remoteId = answer?.id ?? answer?.data?.id;
+  const remoteId = answer?.id ?? answer?.data?.id ?? answer?.task_id ?? answer?.data?.task_id;
   if (typeof remoteId !== 'string' || !remoteId.trim() || remoteId.length > 160)
     throw stateError('invalid_response','Seedance 未返回任务编号');
   log('[creation] seedance 已提交 id=' + remoteId + (answer?.status ? ' status=' + answer.status : ''));
