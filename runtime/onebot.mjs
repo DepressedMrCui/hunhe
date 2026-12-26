@@ -4,7 +4,7 @@ import WebSocket from 'ws';
 import {randomUUID} from 'node:crypto';
 import {join} from 'node:path';
 import {dir,read} from './bootstrap.mjs';
-import {outgoing,collectImages} from './media.mjs';
+import {outgoing,collectImages,collectVideos} from './media.mjs';
 import {groupGate} from './group-wake.mjs';
 import {atomicWriteJson as save} from '../companion-gate/host/ag-paths.js';
 
@@ -35,7 +35,7 @@ function destination(msg,config,account){
 function parseCQ(text){
   const rows=[];
   let start=0;
-  for(const m of text.matchAll(/\[CQ:(at|reply|face|record|image|mface|sticker|bface|marketface)(?:,([^\]]*))?\]/g)){
+  for(const m of text.matchAll(/\[CQ:(at|reply|face|record|image|mface|sticker|bface|marketface|video|file)(?:,([^\]]*))?\]/g)){
     rows.push({type:'text',data:{text:text.slice(start,m.index)}});
     const data=Object.create(null);
     for(const pair of (m[2]||'').split(',')){
@@ -49,7 +49,7 @@ function parseCQ(text){
 function incoming(message,target,listen){
   let marker,recordFile;
   let at=false,otherAt=false,quote='';
-  const items=[];
+  const items=[],videos=[];
   const parts=Array.isArray(message)?message:typeof message==='string'?parseCQ(message):[];
   const text=parts.map(x=>{
     const data=x?.data??{};
@@ -63,6 +63,18 @@ function incoming(message,target,listen){
       marker=randomUUID();recordFile=data.file;
       return marker;
     }
+    if(x?.type==='video'&&target.kind==='owner'){
+      if(videos.length<2)videos.push({label:'视频',kind:'video',isFile:false,name:String(data.name||data.file||'').slice(0,80),data});
+      return '[视频]';
+    }
+    if(x?.type==='file'&&target.kind==='owner'){
+      const fname=String(data.name||data.file||'').replace(/[\[\]【】\x00-\x1f]/g,'').trim();
+      if(/\.(?:mp4|mov|webm|m4v)$/i.test(fname)){
+        if(videos.length<2)videos.push({label:'视频',kind:'video',isFile:true,name:fname.slice(0,80),data});
+        return '[视频 · '+fname.slice(0,60)+']';
+      }
+      return '';
+    }
     if(x?.type==='face'&&/^\d{1,5}$/.test(data.id))return '[表情'+data.id+']';
     if(['image','mface','sticker','bface','marketface','face'].includes(x?.type)){
       const label=x.type==='image'&&!Number(data.sub_type??data.subType)?'图片':'表情包';
@@ -74,7 +86,7 @@ function incoming(message,target,listen){
   }).join('').trim().slice(0,4001);
   if(!text&&!(target.kind==='group'&&at&&!otherAt))return;
   const ownerText=parts.filter(x=>x.type==='text'&&typeof x.data?.text==='string').map(x=>x.data.text).join(' ').slice(0,4001);
-  return {text,items,ownerText,at,otherAt,quote,marker,recordFile,forward:parts.some(x=>x?.type==='forward')};
+  return {text,items,videos,ownerText,at,otherAt,quote,marker,recordFile,forward:parts.some(x=>x?.type==='forward')};
 }
 
 // get_msg 以全局消息号检索。先校验会话，仅读图片段，不采纳原文、语音或嵌套引用。
@@ -145,12 +157,12 @@ export function onebot(receive,report,{retryMs=2000,timeoutMs=12000,wake,waitMs=
       timer=setTimeout(open,ms);
     }else{config=null;state='连接失败'}
   }
-  function call(ws,action,params={}){
+  function call(ws,action,params={},ms=timeoutMs){
     if(!ws||ws!==socket||ws.readyState!==WebSocket.OPEN)return Promise.reject(Error('OneBot 未连接'));
     return new Promise((resolve,reject)=>{
       const echo=randomUUID();
       const finish=(fn,value)=>{clearTimeout(timeout);pending.delete(echo);fn(value)};
-      const timeout=setTimeout(()=>finish(reject,Error(action.startsWith('send_')?'发送未确认，不自动重发':'动作超时，请检查节点角色为 Universal')),timeoutMs);
+      const timeout=setTimeout(()=>finish(reject,Error(action.startsWith('send_')?'发送未确认，不自动重发':'动作超时，请检查节点角色为 Universal')),ms);
       pending.set(echo,{resolve:v=>finish(resolve,v),reject:e=>finish(reject,e)});
       ws.send(JSON.stringify({action,params,echo}),err=>{if(err)pending.get(echo)?.reject(Error('OneBot 写入失败'))});
     });
@@ -207,14 +219,20 @@ export function onebot(receive,report,{retryMs=2000,timeoutMs=12000,wake,waitMs=
     if(msg.neronet_backfill)return;
     const poke=msg.post_type==='notice'&&msg.notice_type==='notify'&&msg.sub_type==='poke'&&
       String(msg.target_id)===account&&validId(msg.group_id);
-    if(!poke&&(msg.post_type!=='message'||msg.message_id==null))return;
-    const target=destination(poke?{...msg,message_type:'group',sub_type:'normal'}:msg,config,account);
+    const offlineVideo=msg.post_type==='notice'&&msg.notice_type==='offline_file'&&
+      String(msg.user_id)===config.owner&&/\.(?:mp4|mov|webm|m4v)$/i.test(String(msg.file?.name||''));
+    if(!poke&&!offlineVideo&&(msg.post_type!=='message'||msg.message_id==null))return;
+    const target=destination(poke?{...msg,message_type:'group',sub_type:'normal'}:offlineVideo?{...msg,message_type:'private',sub_type:'friend'}:msg,config,account);
     if(!target)return;
     const {peer,group,kind}=target;
-    const eventId=poke?'poke:'+(msg.message_id??msg.time??Math.floor(Date.now()/1000)):msg.message_id;
+    const eventId=poke?'poke:'+(msg.message_id??msg.time??Math.floor(Date.now()/1000))
+      :offlineVideo?'file:'+(msg.file?.id||msg.file?.name||'')+':'+(msg.time??Math.floor(Date.now()/1000))
+      :msg.message_id;
     const id=[account,kind==='group'?'group':'private',group||'',peer,eventId].join('/');
     if(seen.includes(id)||kind==='owner'&&seen.includes(peer+'/'+msg.message_id)||Number(msg.time)*1000<Date.now()-120000)return;
-    const parsed=poke?{poke:true,text:'[戳了戳你]',items:[]}:incoming(msg.message??msg.raw_message,target,kind==='owner'&&config.voiceInput===true);
+    const parsed=poke?{poke:true,text:'[戳了戳你]',items:[],videos:[]}
+      :offlineVideo?incoming([{type:'file',data:{name:msg.file.name,file:msg.file.name,size:msg.file.size,url:msg.file.url,file_id:msg.file.id||''}}],target,false)
+      :incoming(msg.message??msg.raw_message,target,kind==='owner'&&config.voiceInput===true);
     if(!parsed)return;
     // 从第一条有效唤醒开始计时。续发不延后截止时间，群里只接同一个人的补充。
     const key=[account,kind,group||'',peer].join('/');
@@ -224,7 +242,7 @@ export function onebot(receive,report,{retryMs=2000,timeoutMs=12000,wake,waitMs=
       const wakeReason=kind==='group'?gate.decide(target,parsed,canSee(true)):null;
       if(kind==='group'&&!wakeReason)return;
       if(windows.size>=64&&kind!=='owner')return report('QQ 同时等待的会话过多');
-      win={key,ws,target,id,policy:gate,wakeReason,end:Date.now()+waitMs,text:'',ownerText:'',items:[],records:[],quote:''};
+      win={key,ws,target,id,policy:gate,wakeReason,end:Date.now()+waitMs,text:'',ownerText:'',items:[],videos:[],records:[],quote:''};
       if(kind==='group'){
         win.record={group,at:Date.now(),reason:wakeReason,recovered:!!recovered,status:'等待补充'};
         groupLog.unshift(win.record);if(groupLog.length>12)groupLog.pop();
@@ -245,15 +263,17 @@ export function onebot(receive,report,{retryMs=2000,timeoutMs=12000,wake,waitMs=
     win.quote||=parsed.quote;
     if(parsed.marker)win.records.push({marker:parsed.marker,message_id:msg.message_id,file:parsed.recordFile});
     win.items.push(...parsed.items);
-    if(win.text.length>4000||win.ownerText.length>4000||win.items.length>4||win.records.length>4){
+    if(kind==='owner'&&parsed.videos?.length)win.videos.push(...parsed.videos);
+    if(win.text.length>4000||win.ownerText.length>4000||win.items.length>4||win.videos.length>2||win.records.length>4){
       win.silent=true;
       win.items.length=0;
-      report('QQ 同一轮超过 4000 字、四张图片或四条语音，未采用截断的消息');
+      win.videos.length=0;
+      report('QQ 同一轮超过 4000 字、四张图片、两段视频或四条语音，未采用截断的消息');
     }
     if(!waitMs)flush(win);
   }
   function flush(win){
-    const {key,ws,target,id,policy,wakeReason,text,items,ownerText,quote}=win;
+    const {key,ws,target,id,policy,wakeReason,text,items,videos,ownerText,quote}=win;
     if(windows.get(key)!==win)return;
     clearTimeout(win.timer);
     windows.delete(key);
@@ -264,9 +284,10 @@ export function onebot(receive,report,{retryMs=2000,timeoutMs=12000,wake,waitMs=
     if(kind==='group'&&policy!==gate)return;
     const current=()=>ws===socket&&state==='已连接'&&account===target.account&&(kind!=='group'||policy===gate);
     const readQuote=items.length<4&&/^-?[1-9]\d{0,15}$/.test(quote)&&Number.isSafeInteger(Number(quote))&&canSee(kind!=='owner');
-    const media=items.length||readQuote?async()=>{
+    const hasOwnerVideos=kind==='owner'&&videos?.length>0;
+    const media=items.length||readQuote||hasOwnerVideos?async()=>{
       const get=file=>call(ws,'get_image',{file});
-      const images=await collectImages(items,get);
+      const images=items.length?await collectImages(items,get):[];
       if(readQuote&&current()&&canSee(kind!=='owner')){
         const msg=await call(ws,'get_msg',{message_id:Number(quote)}).catch(()=>null);
         if(!current())throw Error('引用所在会话已失效');
@@ -274,6 +295,12 @@ export function onebot(receive,report,{retryMs=2000,timeoutMs=12000,wake,waitMs=
         for(const pic of await collectImages(refs,get)){
           if(pic.id&&!images.some(x=>x.id===pic.id))images.push({...pic,quoted:true});
         }
+      }
+      if(hasOwnerVideos&&current()){
+        const getFile=file=>call(ws,'get_file',{file,file_id:file});
+        const getPrivUrl=(file_id,file_hash)=>call(ws,'get_private_file_url',{user_id:Number(peer),file_id,...(file_hash?{file_hash}:{})});
+        const collected=await collectVideos(videos,getFile,getPrivUrl);
+        images.push(...collected);
       }
       return images.length?images:undefined;
     }:undefined;
@@ -351,9 +378,10 @@ export function onebot(receive,report,{retryMs=2000,timeoutMs=12000,wake,waitMs=
     const data='base64://'+bytes.toString('base64');
     const image=file.mime.startsWith('image/');
     try{
+      const sendMs=timeoutMs>=1000?Math.max(timeoutMs,30000):timeoutMs;
       const receipt=image
-        ?await call(socket,'send_private_msg',{user_id:Number(owner),message:[{type:'image',data:{file:data,sub_type:0}}]})
-        :await call(socket,'upload_private_file',{user_id:Number(owner),file:data,name:file.downloadName});
+        ?await call(socket,'send_private_msg',{user_id:Number(owner),message:[{type:'image',data:{file:data,sub_type:0}}]},sendMs)
+        :await call(socket,'upload_private_file',{user_id:Number(owner),file:data,name:file.downloadName},sendMs);
       return {status:'submitted',messageId:receipt?.message_id??receipt?.file_id};
     }catch(error){
       return {status:error.message.startsWith('OneBot 动作失败')?'failed':'unknown',error:error.message};

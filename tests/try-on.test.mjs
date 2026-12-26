@@ -133,3 +133,17 @@ test('不同主人、机器人、连接及超时或重置均不继承试穿权�
     assert.ok(!(await f.send('',image,opts))?.draw,mode);
   }
 });
+
+test('历史补收入柜只用近期主动发来的图片，跳过引用图及失败记录',async()=>{
+  const now=Date.now(),ws={},saved=[];
+  const row={role:'user',text:'这件礼服',visual:'蓝色礼服',at:now-1000,images:image};
+  const rows=[{...row,at:now-49*3600000},{...row,images:image.map(x=>({...x,quoted:true}))},{...row,failed:true}];
+  const prepare=ownerArt({bindOwner(){},saveGarment(pic){saved.push(pic)}},{},()=>'123456',()=>{},()=>now,{recentOwnerRows:()=>rows});
+  const save=quote=>prepare({text:'把之前的礼服放进衣柜',images:[],ws,event:{account:'555555',quote},describe(){}});
+  assert.equal((await save('')).issue,'savePhoto');
+  rows.push(row);
+  assert.equal((await save('77')).issue,'savePhoto');
+  assert.equal(saved.length,0);
+  assert.equal((await save('')).saved,true);
+  assert.equal(saved.length,1);
+});

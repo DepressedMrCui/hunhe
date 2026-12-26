@@ -40,6 +40,8 @@ export function canonicalLinks(links) {
 // 上限 4 张；SUNO 不取参考图。显式 refs 默认也会自动把固定人物基底补到第 1 位（useBase:false 可关闭）。
 const autoRefLimit = 4;
 const wardrobeRules = Object.freeze([
+  {key:'cos',hint:/cos服|cosplay|\bcos\b|角色扮演|芙宁娜|夜兰/iu,
+    want:/cos服|cosplay|\bcos\b|角色扮演|芙宁娜|夜兰/iu},
   {key:'dress',hint:/活动|礼服|晚宴|典礼|红毯|舞台|出席|走秀|聚会|棚拍/u,
     want:/礼服|晚装|礼裙|长裙|宴会|正装|西装/u},
   {key:'out',hint:/出门|外出|外景|街上|街拍|街|通勤|商场|咖啡馆|公司|上班|路上|采购/u,
@@ -114,9 +116,28 @@ function assetText(row) {
 }
 const scheduleTerms = text => [...new Set(String(text ?? '').split(/[^\p{L}\p{N}]+/u)
   .map(word => word.trim()).filter(word => [...word].length >= 2))];
+const assetTokens = row => {
+  const raw = [
+    ...(Array.isArray(row?.tags) ? row.tags : []),
+    ...String(row?.name ?? '').split(/[-—_·、,，\s/]+/u),
+  ];
+  const out = new Set();
+  for (const item of raw) {
+    const norm = normalizeName(item);
+    if (norm.length >= 2 && norm !== '自己' && norm !== '主人送的衣服') out.add(norm);
+  }
+  return [...out];
+};
 const scoreAgainst = (row,text) => {
   const hay = normalizeName(assetText(row));
-  return scheduleTerms(text).reduce((score,word) => score + (hay.includes(normalizeName(word)) ? 2 : 0),0);
+  const needleText = normalizeName(text);
+  let score = scheduleTerms(text).reduce((sum,word) => sum + (hay.includes(normalizeName(word)) ? 2 : 0),0);
+  if (needleText) {
+    for (const token of assetTokens(row)) {
+      if (needleText.includes(token)) score += 6;
+    }
+  }
+  return score;
 };
 const pickVaried = (ranked,seed = '') => {
   if (!ranked.length) return null;
@@ -136,13 +157,15 @@ function pickBase(assets, pinnedId = '') {
   }
   return [...rows].sort((a, b) => Number(b.updatedAt ?? b.createdAt ?? 0) - Number(a.updatedAt ?? a.createdAt ?? 0))[0];
 }
-function pickWardrobe(assets,text,seed = '') {
+function pickWardrobe(assets,text,seed = '',strict = false) {
   const rows = assets.filter(row => referenceGroups.wardrobe.includes(row.kind));
   if (!rows.length) return null;
-  const rule = wardrobeRules.find(item => item.hint.test(text)) ?? wardrobeRules[2];
+  const matchedRule = wardrobeRules.find(item => item.hint.test(text));
+  const rule = strict ? matchedRule : (matchedRule ?? wardrobeRules[wardrobeRules.length - 1]);
   const ranked = rows.map(row => ({row,
-    score:(rule.want.test(assetText(row)) ? 4 : 0) + scoreAgainst(row,text)}))
+    score:(rule && rule.want.test(assetText(row)) ? 4 : 0) + scoreAgainst(row,text)}))
     .sort((a,b) => b.score - a.score);
+  if (strict && (!ranked.length || ranked[0].score <= 0)) return null;
   return pickVaried(ranked,seed);
 }
 // companion 可以是单个人名，也允许「GPT、Gemini」这种多人串；模糊命中后随机取一个。
@@ -403,13 +426,14 @@ export function openCreation(config,{life,transport:injectedTransport,log,report
 
   // 自动挑选：固定人物基底（kind=base）优先放第 1 位；日程当天显式关联过素材时尊重它；
   // 否则按 scheduleText() 的当前活动/细节挑 1 张基底 + 1 张衣柜 + 相关人物 + 相关场景（≤4）。
-  function autoReferences(day,data) {
+  function autoReferences(day,data,requestHint = '') {
     const assets = data.rows('asset').filter(row => !row.archived);
     const text = scheduleText(day);
     const seed = String(day?.date ?? '') + ':' + String(day?.current?.start ?? '') + ':auto';
     const links = canonicalLinks(data.get('links',day?.date) ?? {});
     const scheduled = canonicalLinks({...day?.day?.creativeRefs,...day?.current?.creativeRefs});
     const baseRow = pickBase(assets, pinnedBaseId(data));
+    const requestedWardrobe = requestHint ? pickWardrobe(assets,requestHint,seed + ':req',true) : null;
     if (Object.keys(links).length || Object.keys(scheduled).length) {
       // 当天显式关联优先；缺失的类别按自动规则补齐，但显式写成 null 的类别
       // （主人明确表示这类不要）不会被补回来。始终保证基底在最前（除非显式置空）+ 1 张衣柜，≤4 张。
@@ -419,7 +443,12 @@ export function openCreation(config,{life,transport:injectedTransport,log,report
       if (!pinned('base') && !has('base') && baseRow) {
         picked.unshift({...baseRow,label:kindLabels[baseRow.kind] ?? '人物基底'});
       }
-      if (!pinned('wardrobe') && !has('wardrobe')) {
+      if (requestedWardrobe) {
+        const idx = picked.findIndex(row => referenceGroups.wardrobe.includes(row.kind));
+        const item = {...requestedWardrobe,label:kindLabels[requestedWardrobe.kind] ?? '我的衣柜'};
+        if (idx >= 0) picked.splice(idx, 1, item);
+        else picked.splice(has('base') ? 1 : 0, 0, item);
+      } else if (!pinned('wardrobe') && !has('wardrobe')) {
         const wardrobe = pickWardrobe(assets,text,seed);
         if (wardrobe) {
           const insertAt = has('base') ? 1 : 0;
@@ -442,7 +471,7 @@ export function openCreation(config,{life,transport:injectedTransport,log,report
       picked.push({...row,label:kindLabels[row.kind] ?? referenceKinds[row.kind] ?? row.kind});
     };
     add(baseRow);
-    add(pickWardrobe(assets,text,seed));
+    add(requestedWardrobe ?? pickWardrobe(assets,text,seed));
     add(pickCast(assets,day,seed));
     add(pickScene(assets,text,seed));
     return picked;
@@ -866,11 +895,20 @@ export function openCreation(config,{life,transport:injectedTransport,log,report
       });
       return row;
     },
-    async saveGarment(pic,name) {
+    async saveGarment(pic,name,meta = {}) {
       const digest=operationKey(pic.bytes.toString('base64'));
       const prior=store.read(data=>data.rows('asset').find(a=>a.kind==='wardrobe'&&!a.archived&&a.digest===digest));
-      if(prior)return prior;
-      const row=await this.addAsset({kind:'wardrobe',name,base64:pic.bytes.toString('base64')});
+      const tags=assetTags(meta?.tags);
+      const note=assetNote(meta?.note);
+      if(prior){
+        if((tags.length&&!(prior.tags?.length))||(note&&!prior.note)){
+          const patched={...prior,tags:prior.tags?.length?prior.tags:tags,note:prior.note||note,updatedAt:now()};
+          store.write(data=>data.put('asset',prior.id,patched));
+          return patched;
+        }
+        return prior;
+      }
+      const row=await this.addAsset({kind:'wardrobe',name,base64:pic.bytes.toString('base64'),tags,note});
       store.write(data=>data.put('asset',row.id,{...row,digest}));
       return row;
     },
@@ -1087,8 +1125,9 @@ export function openCreation(config,{life,transport:injectedTransport,log,report
         const {key,...api} = cfg[kind];
         const refs = kind === 'image'
           ? (() => {
+            const requestHint = [input.requestText, request.prompt].filter(Boolean).join(' ');
             const picked = Array.isArray(input.refs) ? chosenReferences(data,input.refs,day)
-              : input.autoRefs === false ? [] : autoReferences(day,data);
+              : input.autoRefs === false ? [] : autoReferences(day,data,requestHint);
             // extraRefs 用于「主人刚发的参考图」：追加到自动/显式选择之后，
             // 不替换她自己的衣柜/人物；去重后最多 4 张。
             const extras = Array.isArray(input.extraRefs) ? chosenReferences(data,input.extraRefs,day) : [];

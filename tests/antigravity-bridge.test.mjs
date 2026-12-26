@@ -142,11 +142,23 @@ test('PreToolUse hook strictly isolates ag-llm and ag-image windows while passin
     // Unbound normal workspace conversation passes through untouched
     assert.deepEqual(runHook({ conversationId: 'normal-conv', toolCall: { name: 'run_command', args: {} } }, env), {});
 
-    // ag-llm allows ONLY read_file on vision-staging/*.png/jpg
-    assert.equal(runHook({
+    // ag-llm allows ONLY read_file on vision-staging/*.png/jpg (and emits permissionOverrides so no prompt pops up)
+    const allowVis = runHook({
       conversationId: 'conv-llm',
       toolCall: { name: 'read_file', args: { Path: join(freshDir, 'vision-staging', 'c1', 'img_1.png') } },
-    }, env).decision, 'allow');
+    }, env);
+    assert.equal(allowVis.decision, 'allow');
+    assert.ok(Array.isArray(allowVis.permissionOverrides) && allowVis.permissionOverrides.some((p) => p.startsWith('read_file(')));
+    const allowVid = runHook({
+      conversationId: 'conv-llm',
+      toolCall: { name: 'read_file', args: { Path: join(freshDir, 'vision-staging', 'c1', 'video_1.mp4') } },
+    }, env);
+    assert.equal(allowVid.decision, 'allow');
+    assert.ok(Array.isArray(allowVid.permissionOverrides) && allowVid.permissionOverrides.some((p) => p.startsWith('read_file(')));
+    assert.equal(runHook({
+      conversationId: 'conv-llm',
+      toolCall: { name: 'read_file', args: { Path: 'C:/Users/Public/secret.mp4' } },
+    }, env).decision, 'deny');
     assert.equal(runHook({
       conversationId: 'conv-llm',
       toolCall: { name: 'read_file', args: { Path: 'C:/Windows/win.ini' } },
@@ -160,19 +172,23 @@ test('PreToolUse hook strictly isolates ag-llm and ag-image windows while passin
       toolCall: { name: 'invoke_subagent', args: { TypeName: 'image-generator' } },
     }, env).decision, 'deny');
 
-    // ag-image allows ONLY invoke_subagent(image-generator) + read_file on creation-staging/*
-    assert.equal(runHook({
+    // ag-image allows ONLY invoke_subagent(image-generator) + read_file on creation-staging/* with permissionOverrides
+    const allowSub = runHook({
       conversationId: 'conv-img',
       toolCall: { name: 'invoke_subagent', args: { TypeName: 'image-generator', Role: 'Companion Image Generator' } },
-    }, env).decision, 'allow');
+    }, env);
+    assert.equal(allowSub.decision, 'allow');
+    assert.deepEqual(allowSub.permissionOverrides, ['invoke_subagent(image-generator)']);
     assert.equal(runHook({
       conversationId: 'conv-img',
       toolCall: { name: 'invoke_subagent', args: { TypeName: 'research' } },
     }, env).decision, 'deny');
-    assert.equal(runHook({
+    const allowRef = runHook({
       conversationId: 'conv-img',
       toolCall: { name: 'read_file', args: { Path: join(freshDir, 'creation-staging', 'j1', 'ref_1.png') } },
-    }, env).decision, 'allow');
+    }, env);
+    assert.equal(allowRef.decision, 'allow');
+    assert.ok(Array.isArray(allowRef.permissionOverrides) && allowRef.permissionOverrides.some((p) => p.startsWith('read_file(')));
     assert.equal(runHook({
       conversationId: 'conv-img',
       toolCall: { name: 'write_file', args: { Path: 'C:/evil.txt' } },
@@ -242,5 +258,119 @@ test('hunhe-mcp-server responds to stdio handshake and registers SoulCore 0.2.23
     assert.ok(resources.result.resources.some((r) => r.uri === 'ui://companion-gate/panel.html'));
   } finally {
     child.kill();
+  }
+});
+
+test('Owner private chat video & mp4 file watching is owner-only, caches mp4, enforces size limit, and degrades on non-AG routes', async () => {
+  const { collectVideos, videoParts, cachedVideo } = await import('../runtime/media.mjs');
+  const { model } = await import('../runtime/model.mjs');
+  const { onebot } = await import('../runtime/onebot.mjs');
+  const { WebSocketServer } = await import('ws');
+  const { createServer } = await import('node:http');
+  const { once } = await import('node:events');
+
+  // Minimal valid ISO BMFF MP4 header bytes (`....ftypisom....`)
+  const sampleMp4 = Buffer.from([
+    0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70,
+    0x69, 0x73, 0x6f, 0x6d, 0x00, 0x00, 0x02, 0x00,
+    0x69, 0x73, 0x6f, 0x6d, 0x6d, 0x70, 0x34, 0x31,
+  ]);
+  const b64Mp4 = 'base64://' + sampleMp4.toString('base64');
+
+  // 1. Direct collection, SSRF guard & size limit check
+  const collected = await collectVideos([
+    { label: '视频', kind: 'video', isFile: false, name: 'clip.mp4', data: { base64: b64Mp4 } },
+    { label: '视频', kind: 'video', isFile: true, name: 'huge.mp4', data: { size: 99 * 1024 * 1024 } },
+  ]);
+  const ssrfBlocked = await collectVideos([
+    { label: '视频', kind: 'video', isFile: true, name: 'evil.mp4', data: { url: 'http://127.0.0.1/asn.com/qqdownloadftnv5' } },
+  ]);
+  assert.match(ssrfBlocked[0].error, /白名单/);
+  assert.equal(collected.length, 2);
+  assert.ok(collected[0].id?.endsWith('.mp4'));
+  assert.ok(cachedVideo(collected[0].id)?.path);
+  assert.equal(collected[1].tooLarge, true);
+  assert.match(collected[1].error, /上限/);
+
+  const vParts = videoParts(collected);
+  assert.equal(vParts.length, 1);
+  assert.equal(vParts[0].type, 'video_file');
+  assert.equal(vParts[0].video_file.mime, 'video/mp4');
+
+  // 2. model.visual: owner + Antigravity gets video_file; public gets stripped; non-AG degrades cleanly
+  const m = model();
+  m.configure({ url: 'antigravity://window', model: 'antigravity', visionMode: 'chat', owner: '123456', qqUrl: 'ws://127.0.0.1:3001', temperature: 0, priceIn: 0, priceOut: 0 });
+  const ownerVis = await m.visual([collected[0]], false);
+  assert.equal(ownerVis.hasVideo, true);
+  assert.equal(ownerVis.parts?.length, 1);
+  assert.equal(ownerVis.parts[0].type, 'video_file');
+  const pubVis = await m.visual([collected[0]], true);
+  assert.ok(!pubVis.parts?.length);
+
+  m.configure({ url: 'https://api.example.invalid/v1', model: 'gpt-4o', key: 'k', visionMode: 'chat', owner: '123456', qqUrl: 'ws://127.0.0.1:3001', temperature: 0, priceIn: 0, priceOut: 0 });
+  const nonAgVis = await m.visual([collected[0]], false);
+  assert.equal(nonAgVis.unreadable, true);
+  assert.match(nonAgVis.visual, /不支持直接看视频/);
+
+  // 3. OneBot: owner private video & mp4 file trigger receive() with media(); group/visitor video is strictly ignored
+  const server = createServer();
+  const wss = new WebSocketServer({ server });
+  let sock;
+  wss.on('connection', (s) => {
+    sock = s;
+    s.on('message', (raw) => {
+      const q = JSON.parse(raw);
+      const data = q.action === 'get_login_info' ? { user_id: 555555 }
+        : q.action === 'get_status' ? { online: true }
+        : q.action === 'get_file' ? { base64: b64Mp4 }
+        : {};
+      s.send(JSON.stringify({ echo: q.echo, retcode: 0, data }));
+    });
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const received = [];
+  const qq = onebot(async (text, _ws, ev) => {
+    const media = ev.media ? await ev.media() : undefined;
+    received.push({ kind: ev.kind, text, media });
+  }, () => {}, { waitMs: 0, canSee: () => true });
+  try {
+    qq.connect({ url: 'ws://127.0.0.1:' + server.address().port, owner: '123456', groups: ['444444'], visitors: true, visitorWhitelist: ['777777'] });
+    for (let i = 0; i < 40 && qq.status() !== '已连接'; i++) await new Promise((r) => setTimeout(r, 25));
+    assert.equal(qq.status(), '已连接');
+    const nowSec = Math.floor(Date.now() / 1000);
+    // Group video with @ -> text has no [视频] and no media
+    sock.send(JSON.stringify({
+      post_type: 'message', message_type: 'group', sub_type: 'normal', group_id: 444444, user_id: 123456, message_id: 901, time: nowSec,
+      message: [{ type: 'at', data: { qq: '555555' } }, { type: 'video', data: { file: 'grp.mp4', base64: b64Mp4 } }],
+    }));
+    // Visitor private video -> strictly ignored (text becomes empty -> dropped)
+    sock.send(JSON.stringify({
+      post_type: 'message', message_type: 'private', sub_type: 'friend', user_id: 777777, message_id: 902, time: nowSec,
+      message: [{ type: 'video', data: { file: 'vis.mp4', base64: b64Mp4 } }],
+    }));
+    // Owner private video + private mp4 file -> both received and resolved!
+    sock.send(JSON.stringify({
+      post_type: 'message', message_type: 'private', sub_type: 'friend', user_id: 123456, message_id: 903, time: nowSec,
+      message: [{ type: 'video', data: { file: 'owner.mp4', base64: b64Mp4 } }, { type: 'text', data: { text: '帮我看看这个分镜' } }],
+    }));
+    sock.send(JSON.stringify({
+      post_type: 'message', message_type: 'private', sub_type: 'friend', user_id: 123456, message_id: 904, time: nowSec,
+      message: [{ type: 'file', data: { name: 'pv-cut.mp4', file: 'pv-cut.mp4', file_id: 'f1', base64: b64Mp4 } }],
+    }));
+    for (let i = 0; i < 40 && received.length < 3; i++) await new Promise((r) => setTimeout(r, 30));
+    const grp = received.find((r) => r.kind === 'group');
+    assert.ok(grp && !grp.media, 'group video must not be downloaded');
+    assert.ok(!received.some((r) => r.kind === 'visitor'), 'visitor video must be ignored');
+    const ownerMsgs = received.filter((r) => r.kind === 'owner');
+    assert.equal(ownerMsgs.length, 2);
+    assert.equal(ownerMsgs[0].media?.[0]?.kind, 'video');
+    assert.ok(ownerMsgs[0].media?.[0]?.id?.endsWith('.mp4'));
+    assert.equal(ownerMsgs[1].media?.[0]?.kind, 'video');
+    assert.equal(ownerMsgs[1].media?.[0]?.name, 'pv-cut.mp4');
+  } finally {
+    qq.disconnect();
+    wss.close();
+    server.close();
   }
 });

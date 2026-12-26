@@ -23,28 +23,111 @@ export function artIntent(text){
   const refer=/(?:这|刚才的|上一|那|发的|给你的).{0,4}(?:图|件|张|身|套|衣服|裙子|照片)|穿上|换上|试穿|图生图|照着画/u;
   const parts=line.split(/[，。！；,;!]/u);
   const denySave=parts.some(p=>refuse.test(p)&&/存|衣柜|收|放|加|入库|入柜/u.test(p));
-  const outfit=/试穿|换上|穿上|穿这|换这/u.test(line);
+  const wardrobeNoun=/(?:衣柜|cos服|cosplay|新cos|礼服|礼裙|睡衣|睡裙|居家服|外出服|常服|浴衣|和服|汉服|泳衣|小恶魔|连衣裙|芙宁娜|夜兰|羽翼)/iu;
+  const wardrobeAction=/(?:(?:挑|选|拿|换|试|来)一?[件套身张]?){0,2}(?:穿上|换上|穿穿看|穿一下|穿下|穿个|换个|试试穿|试穿一下|试穿|穿来看看|穿给我看|换给我看|穿一[件套身]|换一[件套身]|来一[件套身张]|拍一张|自拍)/u;
+  const wardrobeWear=new RegExp(`(?:${wardrobeNoun.source}).{0,14}(?:${wardrobeAction.source})|(?:${wardrobeAction.source}).{0,8}(?:${wardrobeNoun.source})|(?:穿|换).{0,6}(?:${wardrobeNoun.source}).{0,8}(?:看看|给我看|发我|发给我|拍一张|拍照|自拍)`,'iu');
+  const outfit=/试穿|换上|穿上|穿这|换这|穿穿看|穿一下/u.test(line);
   const blocked=outfit&&(ask.test(line)||/[?？]|算了|暂停|等一下|等我确认|举例|例如|比如|要是|假设|转述|[他她我]说|[我他她](?:在|要|正在|想|去|也想)?试穿|不试穿|不换上|不穿|不生图|不出图|不画|不生成|还没|先等等/u.test(line.replace(/帮我试穿|给我试穿/u,''))||
-    parts.some(p=>refuse.test(p)&&(!/衣柜|入柜|保存/u.test(p)||/试穿|换上|穿上/u.test(p))));
+    parts.some(p=>refuse.test(p)&&(!/衣柜|入柜|保存/u.test(p)||/试穿|换上|穿上|穿穿看|穿一下/u.test(p))));
   const cancelled=parts.some(p=>/^(?:算了|算啦|取消|暂停|先等等|等一下|等等|先别|先不要|不用了|不要了|发错了|撤回)/u.test(p)&&!/入柜|衣柜|保存/u.test(p));
-  const draw=!blocked&&!cancelled&&parts.some(p=>(command.test(p)||photo.test(p)||fittingRequest(p))&&!ask.test(p)&&!refuse.test(p))&&
+  const fromWardrobe=!blocked&&!cancelled&&parts.some(p=>wardrobeWear.test(p)&&!ask.test(p)&&!refuse.test(p));
+  const draw=!blocked&&!cancelled&&(fromWardrobe||parts.some(p=>(command.test(p)||photo.test(p)||fittingRequest(p))&&!ask.test(p)&&!refuse.test(p)))&&
     !/(?:别|不要|不许|无需|取消|不用|先不).{0,6}(?:画|生图|生成|发图|拍照|出图)/u.test(line);
-  return {draw,cancelled,tryOn:draw&&outfit,refer:refer.test(line)||outfit,denySave:denySave||cancelled,save:!cancelled&&!denySave&&keep.test(line)&&!ask.test(line)};
+  return {draw,cancelled,tryOn:draw&&outfit&&!fromWardrobe,refer:!fromWardrobe&&(refer.test(line)||outfit),denySave:denySave||cancelled,save:!cancelled&&!denySave&&keep.test(line)&&!ask.test(line)};
 }
 
 function threeViews(v){
   return ['clothingOnly','sameOutfit','front','side','back'].every(k=>v?.[k]===true);
 }
 
+const garmentTagRules=[
+  [/cos服|cosplay|\bcos\b/iu,'cos服'],
+  [/礼服|礼裙|晚装|长裙/u,'礼服'],
+  [/浴衣|和服/u,'浴衣'],
+  [/汉服|古装/u,'汉服'],
+  [/睡裙/u,'睡裙'],
+  [/睡衣/u,'睡衣'],
+  [/居家|家居/u,'居家服'],
+  [/外出|通勤|日常|常服/u,'外出服'],
+  [/连衣裙|短裙|百褶裙/u,'裙子'],
+  [/泳衣|比基尼/u,'泳衣'],
+  [/外套|大衣|风衣/u,'外套'],
+  [/三视图|FRONT VIEW/iu,'三视图'],
+];
+
+function extractGarmentMeta(garment,text='',summary=''){
+  const cleanSummary=String(summary??'').replace(/^聊天模型直接识图\s*·\s*\d+\s*张[。.]?/u,'')
+    .replace(/^图片摘要（[^）]*）[：:]?/u,'').trim();
+  const combined=[garment?.name??'',text??'',cleanSummary].join(' ');
+  const tags=[];
+  for(const [re,tag] of garmentTagRules){
+    if(re.test(combined)&&!tags.includes(tag))tags.push(tag);
+  }
+  const roleMatch=/(?:（|\()([\p{Script=Han}A-Za-z0-9]{2,6}?)(?:cos服?|礼服|造型|服装|穿搭|设定)/iu.exec(cleanSummary);
+  if(roleMatch?.[1]&&!tags.includes(roleMatch[1]))tags.unshift(roleMatch[1]);
+  let name=typeof garment?.name==='string'&&garment.name.trim()?garment.name.trim():'';
+  if(!name||name==='主人送的衣服'){
+    const leadTag=roleMatch?.[1]?(roleMatch[1]+(tags.includes('cos服')?'cos服':tags[1]||'服装')):(tags.slice(0,2).join('')||'');
+    name=leadTag||'主人送的衣服';
+  }
+  const note=cleanSummary?cleanSummary.slice(0,200):(text&&text.trim()?text.trim().slice(0,120):'');
+  return {name:name.slice(0,48),tags:tags.slice(0,8),note};
+}
+
+function isGiftOutfitText(text=''){
+  const line=String(text).replace(/\s+/gu,'');
+  if(/[?？]|好不好看|好看吗|怎么样|评价|意见|讨论|设计|人鱼形态|截图|报错|不要|不用|别放|不存|不入柜/u.test(line))return false;
+  return /(?:带来|买了|挑了|选了|送你|送给|给你|先给你|收下).{0,16}(?:cos服|cosplay|新衣服|衣服|礼服|礼裙|裙子|睡衣|睡裙|浴衣|汉服|常服|这套|这件)|(?:cos服|礼服|新衣服|睡衣|睡裙|浴衣|汉服).{0,8}(?:探班|送你|给你|收下)/iu.test(line);
+}
+
+function looksLikeOutfitImage(summary='',garment){
+  if(threeViews(garment))return true;
+  if(garment?.name&&!/截图|屏幕|评分|文字|表情包|风景|食物|聊天记录/u.test(garment.name))return true;
+  const s=String(summary??'');
+  if(!s)return true;
+  if(/电脑屏幕|工作区截图|评分长图|聊天记录|报错|菜单|表格/u.test(s)&&!/礼服|外套|短裙|裙子|cos|浴衣|睡衣|汉服|套装|服饰|服装/iu.test(s))return false;
+  return /三视图|角色设定|礼服|外套|短裙|连衣裙|长裙|裙摆|裙子|cos|浴衣|睡衣|睡裙|汉服|泳衣|服饰|服装|穿搭|披肩|手套|礼帽/iu.test(s);
+}
+
+function parseDesiredCount(text=''){
+  if(/全部|都|每[件套张]/u.test(text))return 6;
+  const m=/([一二两三四五六\d])\s*[件套张身]/u.exec(text);
+  if(!m)return 1;
+  const map={一:1,二:2,两:2,三:3,四:4,五:5,六:6};
+  return Math.max(1,Math.min(6,map[m[1]]??Number(m[1])??1));
+}
+
+function findPersistedImages(rows,text,nowMs){
+  if(!Array.isArray(rows)||!rows.length)return [];
+  const cutoff=nowMs-48*3600*1000;
+  const wantCount=parseDesiredCount(text);
+  const wantCos=/cos|礼服|衣服|裙|浴衣|睡衣|睡裙|汉服|套装|新/iu.test(text);
+  const candidates=[];
+  for(let i=rows.length-1;i>=0;i--){
+    const row=rows[i];
+    if(row.role!=='user'||row.failed||!row.images?.length||!Number.isFinite(row.at))continue;
+    if(row.at&&row.at<cutoff)break;
+    const pics=row.images.filter(x=>x?.label==='图片'&&x.id&&!x.quoted);
+    if(!pics.length)continue;
+    const summary=row.visual||'';
+    if(wantCos&&!looksLikeOutfitImage(summary,null)&&!/cos|衣服|礼服|这套|这件|大礼包|裙|浴衣|睡衣|汉服/iu.test(row.text||''))continue;
+    for(const pic of pics){
+      candidates.push({...pic,sourceText:row.text||'',sourceVisual:summary});
+      if(candidates.length>=wantCount)return candidates.reverse();
+    }
+  }
+  return candidates.reverse();
+}
+
 const pairingMs=120000;
-export function ownerArt(creation,qq,owner,report,now=Date.now){
+export function ownerArt(creation,qq,owner,report,now=Date.now,opts={}){
   // 每个 QQ 连接单独保留最近图片和一次性请求，重连、切换主人或导入角色后失效。
   let sessions=new WeakMap();
   creation?.bindOwner({owner,cached:cachedImage,send:qq.sendWork,notice:report});
-  async function archiveGarment(pic,garment){
+  async function archiveGarment(pic,garment,text='',summary=''){
     if(pic.bytes.length>maxReference)throw Error('入柜图片请控制在 4 MiB 以内。');
-    const name=typeof garment?.name==='string'&&garment.name.trim()?garment.name.trim().slice(0,48):'主人送的衣服';
-    await creation.saveGarment(pic,name);
+    const meta=extractGarmentMeta(garment,text,summary);
+    await creation.saveGarment(pic,meta.name,{tags:meta.tags,note:meta.note});
   }
   async function prepare({text,images,event,ws,describe}){
     const classification={};
@@ -61,10 +144,15 @@ export function ownerArt(creation,qq,owner,report,now=Date.now){
     const state={key,at,fittingTopic,last:incoming.length?{at,images:incoming}:previous};
     sessions.set(session,state); // 下一条主人消息无论是否匹配都消耗等待状态
     const upcoming=/[选挑买找送有]了?(?:一|件新|套新)|重新准备|待会|等会|马上发|接下来|下一张|稍后/u.test(text);
-    const pointsBack=/刚才|刚发|上一张|上面那|之前发/u.test(text);
+    const pointsBack=/刚才|刚发|上一张|上面那|之前发|今天发|那[几两三四]?(?:件|套|张)/u.test(text);
     const usePrevious=!event?.quote&&!images?.length&&previous&&at-previous.at<600000&&
       (!intent.tryOn||(!upcoming&&(pointsBack||fresh&&prior.adjacent)));
-    const candidates=usePrevious&&(intent.refer||intent.save)?previous.images:incoming;
+    let candidates=usePrevious&&(intent.refer||intent.save)?previous.images:incoming;
+    let fromHistory=false;
+    if(intent.save&&!event?.quote&&!incoming.length&&typeof opts.recentOwnerRows==='function'&&(!candidates.length||/今天|之前|那[两三四几]/u.test(text))){
+      const persisted=findPersistedImages(opts.recentOwnerRows(!!ws),text,at);
+      if(persisted.length){candidates=persisted;fromHistory=true;}
+    }
     if(intent.tryOn&&!candidates.length){
       if(images?.length||pointsBack||event?.quote)return {issue:'resend'};
       return {waiting:true,onSent(){state.pending={...intent,saveAll:/都|全部|每件/u.test(text)}}};
@@ -73,18 +161,20 @@ export function ownerArt(creation,qq,owner,report,now=Date.now){
       state.adjacent=!!incoming.length&&!intent.draw;
       await describe(classification);
     }
-    // 直看模式只在同一轮聊天结果回来后处理完整三视图，不从回复正文推断入柜要求。
-    const classifyLater=classification.deferred&&incoming.length&&!intent.denySave&&!intent.save&&!usePrevious
-      ?async garments=>{
-        if(!Array.isArray(garments)||garments.length!==incoming.length)return;
-        for(const [i,v] of garments.entries()){
-          if(!threeViews(v))continue;
+    const giftOutfit=!intent.denySave&&!intent.save&&!intent.draw&&incoming.length>0&&!usePrevious&&isGiftOutfitText(text);
+    // 直看模式在聊天结果回来后处理标准三视图或主人明确送来的服装图，自动入柜并打标。
+    const classifyLater=(classification.deferred||giftOutfit)&&incoming.length&&!intent.denySave&&!intent.save&&!usePrevious
+      ?async(garments,summary='')=>{
+        const list=Array.isArray(garments)&&garments.length===incoming.length?garments:incoming.map(()=>null);
+        for(const [i,v] of list.entries()){
+          const shouldSave=threeViews(v)||(giftOutfit&&looksLikeOutfitImage(summary,v));
+          if(!shouldSave)continue;
           try{
             const pic=cachedImage(incoming[i].id);
             if(!pic||pic.type==='image/gif')continue;
             mediaType(pic.bytes,'image');
-            await archiveGarment(pic,v);
-          }catch{report('标准三视图未能入柜，请检查图片格式与大小。')}
+            await archiveGarment(pic,v,text,summary);
+          }catch{report('衣服入柜失败，请检查图片格式与大小。')}
         }
       }:undefined;
     const standard=!intent.denySave&&incoming.length&&classification.garments?.some(threeViews);
@@ -98,10 +188,10 @@ export function ownerArt(creation,qq,owner,report,now=Date.now){
     const problem=(code,msg)=>{report(msg);issue??=code};
     const photos=[];
     if(candidates.length>3&&intent.draw)problem('many','一次最多使用三张来图，请分开发送。');
-    const saveAll=intent.saveAll??/都|全部|每件/u.test(text);
+    const saveAll=intent.saveAll??/都|全部|每件|那[两三四几]|[两三四五六\d]\s*[件套张身]/u.test(text);
     for(const [i,item] of candidates.entries()){
-      const garment=usePrevious?null:classification.garments?.[i];
-      const archive=(intent.save&& (candidates.length===1||saveAll))||
+      const garment=(usePrevious||fromHistory)?null:classification.garments?.[i];
+      const archive=(intent.save&&(candidates.length===1||saveAll))||
         (!intent.denySave&&threeViews(garment));
       if(!archive&&!intent.draw)continue;
       try{
@@ -109,7 +199,7 @@ export function ownerArt(creation,qq,owner,report,now=Date.now){
         if(!pic||pic.type==='image/gif')throw Error('请重新发送 PNG、JPEG 或 WebP 原图。');
         const {mime,ext}=mediaType(pic.bytes,'image');
         if(archive){
-          await archiveGarment(pic,garment);
+          await archiveGarment(pic,garment,item.sourceText||text,item.sourceVisual||'');
           saved=true;
         }
         photos.push({cacheId:item.id,kind:'temporary',name:'本次参考'+(i+1),label:'主人临时来图',mime,filename:'reference-'+(i+1)+'.'+ext});

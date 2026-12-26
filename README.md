@@ -10,6 +10,14 @@
 
 ---
 
+## 分支增量 · 2026-12-26
+
+当前分支保留 `0.2.23-ag.1` 版本号。上方发布页保留首次发行的安装包。要使用下列改动，请下载 [antigravity 分支源码](https://github.com/DepressedMrCui/hunhe/archive/refs/heads/antigravity.zip) 并按下方步骤安装。已有用户不会收到新版提醒。
+
+- 主人 QQ 私聊可发送视频或视频文件。使用 Antigravity 聊天窗口直接看视频，其他通道会提示无法观看。每轮最多两段，单段默认上限 35 MiB，视频缓存在本机。群聊与访客私聊不取视频。
+- 改进生图任务的等待与结果查找、服装标签和衣柜匹配。明确要求补收入柜时可回查近 48 小时同一主人会话中的来图，跳过引用图和失败记录。
+- 豆包语音配置中的空值不再覆盖前面的有效值。
+
 ## 快速安装（Antigravity 插件）
 
 环境要求：**Node.js >= 24**、**Google Antigravity**。
@@ -22,7 +30,7 @@ npm ci
 # 2. 构建前端与 Antigravity MCP App 面板（发布包已附带预构建产物，修改前端后需重新运行）
 npm run build:ui
 
-# 3. 运行全套单元测试（145 项）
+# 3. 运行全套单元测试（147 项）
 npm test
 
 # 4. 部署到 Antigravity 本机插件目录（~/.gemini/config/plugins/companion-gate）
@@ -46,8 +54,8 @@ npm run deploy
 
 ### 3. 严格安全隔离钩子（`hooks/pre-tool-use.mjs`）
 - 仅对魂核创建并登记在 `sessions.json` 中的隔离窗口（`ag-llm` / `ag-image`）生效，**对你的普通 Antigravity 工作区会话完全零影响**：
-  - `ag-llm`（聊天/逻辑/剧情窗口）：仅允许 `read_file` 读取本轮暂存的 `vision-staging/*` 图片，拒绝一切 shell、文件写、浏览器及其他工具；
-  - `ag-image`（生图窗口）：仅允许调用 `invoke_subagent(TypeName="image-generator")` 与读取 `creation-staging/*` 参考图。
+  - `ag-llm`（聊天/逻辑/剧情窗口）：仅允许 `read_file` 读取暂存图片与视频（包括本会话的 `scratch/hunhe-vision/`），拒绝一切 shell、文件写、浏览器及其他工具；
+  - `ag-image`（生图窗口）：仅允许调用 `invoke_subagent(TypeName="image-generator")` 与读取暂存参考图（包括本会话的 `scratch/hunhe-creation/`）。
 
 ### 4. QQ 接入（NeroNet / SnowLuma OneBot v11）
 - 在 **「连接设置 → QQ 连接」** 填写本机 OneBot 正向 WebSocket 地址（默认 `ws://127.0.0.1:3001`）、主人 QQ 与 WS 令牌即可直连 **NeroNet** 或 **SnowLuma**。

@@ -10,7 +10,7 @@
  */
 import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { extname, join, resolve } from 'node:path';
 import { promisify } from 'node:util';
@@ -258,28 +258,36 @@ function extractReplyText(steps, { requireAfterUserMarker = '' } = {}) {
   if (requireAfterUserMarker) {
     for (let i = steps.length - 1; i >= 0; i--) {
       const s = steps[i];
-      if ((s.type === 'user_input' || s.role === 'user') && String(s.content ?? '').includes(requireAfterUserMarker)) {
+      if ((s.type === 'user_input' || s.type === 'USER_INPUT' || s.role === 'user') && String(s.content ?? '').includes(requireAfterUserMarker)) {
         startIdx = i + 1;
         break;
       }
     }
   }
   const replies = [];
+  const systemMessages = [];
   let sawTool = false;
+  let sawSubagent = false;
   for (let i = startIdx; i < steps.length; i++) {
     const s = steps[i];
     const type = String(s.type ?? '').toLowerCase();
     if (type.includes('tool') || s.tool_calls || s.toolName) sawTool = true;
+    if (Array.isArray(s.tool_calls) && s.tool_calls.some((tc) => String(tc?.name ?? '') === 'invoke_subagent')) {
+      sawSubagent = true;
+    }
+    if (type === 'system_message' && typeof s.content === 'string' && s.content.trim()) {
+      systemMessages.push(s.content.trim());
+    }
     const isAssistant = type === 'planner_response' || type === 'assistant_message' || type === 'response' ||
       (s.role === 'assistant' && typeof s.content === 'string');
     if (isAssistant && typeof s.content === 'string' && s.content.trim()) {
       replies.push(s.content.trim());
     }
   }
-  return { text: replies.at(-1) ?? '', allTexts: replies, sawTool };
+  return { text: replies.at(-1) ?? '', allTexts: replies, systemMessages, sawTool, sawSubagent };
 }
 
-async function waitForTurnReply(conversationId, baseStepCount, marker, { timeoutMs = 150000, signal } = {}) {
+async function waitForTurnReply(conversationId, baseStepCount, marker, { timeoutMs = 150000, signal, accept = null } = {}) {
   const startedAt = Date.now();
   let seenRunning = false;
   let lastText = '';
@@ -287,53 +295,82 @@ async function waitForTurnReply(conversationId, baseStepCount, marker, { timeout
 
   while (Date.now() - startedAt < timeoutMs) {
     signal?.throwIfAborted?.();
-    await new Promise((r) => setTimeout(r, 450));
+    await new Promise((r) => setTimeout(r, 500));
     signal?.throwIfAborted?.();
 
     const running = await isConversationRunning(conversationId);
     if (running) seenRunning = true;
 
     const steps = readTranscriptSteps(conversationId, Math.max(0, baseStepCount - 1));
-    const { text } = extractReplyText(steps, { requireAfterUserMarker: marker });
+    const extracted = extractReplyText(steps, { requireAfterUserMarker: marker });
+    const { text, sawSubagent, systemMessages } = extracted;
 
     if (text && text !== lastText) {
       lastText = text;
       stableSince = Date.now();
     }
 
-    // Done when we have assistant text AND conversation is no longer running
+    // Custom completion predicate (used for async subagent workflows like Nano Banana image generation)
+    if (typeof accept === 'function') {
+      const accepted = accept({ ...extracted, running, startedAt });
+      if (accepted === true) return { text, steps, ...extracted };
+      if (accepted && typeof accepted === 'object' && accepted.done) {
+        if (accepted.error) throw new Error(accepted.error);
+        return { text: accepted.text ?? text, steps, ...extracted };
+      }
+      // If subagent was invoked and hasn't sent a SYSTEM_MESSAGE back yet, keep waiting even while parent is IDLE!
+      if (sawSubagent && systemMessages.length === 0) continue;
+      if (running) continue;
+      continue;
+    }
+
+    // Standard single-turn completion: assistant replied AND conversation is no longer running
     if (text && !running && (seenRunning || Date.now() - stableSince >= 900)) {
-      return { text, steps };
+      return { text, steps, ...extracted };
     }
     // If conversation ran and finished with no text, wait a brief grace window for transcript flush
     if (seenRunning && !running && !text && Date.now() - startedAt > 5000) {
       await new Promise((r) => setTimeout(r, 1000));
       const finalSteps = readTranscriptSteps(conversationId, Math.max(0, baseStepCount - 1));
       const finalOut = extractReplyText(finalSteps, { requireAfterUserMarker: marker });
-      if (finalOut.text) return { text: finalOut.text, steps: finalSteps };
+      if (finalOut.text) return { text: finalOut.text, steps: finalSteps, ...finalOut };
       throw new Error('Antigravity 会话已结束但未返回文本内容');
     }
   }
   throw new Error(`Antigravity 会话响应超时（${Math.round(timeoutMs / 1000)} 秒）`);
 }
 
-function stageVisionParts(parts, callId) {
-  if (!Array.isArray(parts) || !parts.length) return { files: [], cleanup: () => {} };
-  const dir = join(getPaths().dataRoot, 'vision-staging', callId);
+function stageVisionParts(parts, callId, conversationId = '') {
+  if (!Array.isArray(parts) || !parts.length) return { files: [], hasVideo: false, cleanup: () => {} };
+  const p = getPaths();
+  const dir = conversationId
+    ? join(p.appDataDir, 'brain', String(conversationId), 'scratch', 'hunhe-vision', callId)
+    : join(p.dataRoot, 'vision-staging', callId);
   mkdirSync(dir, { recursive: true });
   const files = [];
+  let hasVideo = false;
   for (let i = 0; i < parts.length; i++) {
-    const url = parts[i]?.image_url?.url;
+    const part = parts[i];
+    if (part?.type === 'video_file' && typeof part?.video_file?.path === 'string' && existsSync(part.video_file.path)) {
+      const ext = String(part.video_file.ext || 'mp4').toLowerCase().replace(/[^a-z0-9]/g, '') || 'mp4';
+      const filePath = join(dir, `video_${i + 1}.${ext}`);
+      copyFileSync(part.video_file.path, filePath);
+      files.push({ path: filePath, kind: 'video', name: part.video_file.name || '' });
+      hasVideo = true;
+      continue;
+    }
+    const url = part?.image_url?.url;
     if (typeof url !== 'string') continue;
     const m = /^data:image\/([a-z0-9+.-]+);base64,(.+)$/i.exec(url);
     if (!m) continue;
     const ext = m[1].toLowerCase().replace('jpeg', 'jpg').replace(/[^a-z0-9]/g, '') || 'png';
     const filePath = join(dir, `img_${i + 1}.${ext}`);
     writeFileSync(filePath, Buffer.from(m[2], 'base64'));
-    files.push(filePath);
+    files.push({ path: filePath, kind: 'image', name: '' });
   }
   return {
     files,
+    hasVideo,
     cleanup: () => { try { rmSync(dir, { recursive: true, force: true }); } catch {} },
   };
 }
@@ -350,9 +387,9 @@ export async function askAntigravityWindow({ lane = 'chat', kind = 'chat', model
     signal?.throwIfAborted?.();
     const callId = randomUUID().slice(0, 10);
     const marker = `[HH-CALL:${callId}]`;
-    const staged = stageVisionParts(parts, callId);
+    const win = await ensureWindow(lane);
+    const staged = stageVisionParts(parts, callId, win.conversationId);
     try {
-      const win = await ensureWindow(lane);
       const beforeSteps = stepCount(win.conversationId);
 
       const blocks = [
@@ -368,13 +405,17 @@ export async function askAntigravityWindow({ lane = 'chat', kind = 'chat', model
       if (staged.files.length) {
         blocks.push(
           '',
-          '=== ATTACHED IMAGES (USE read_file TO VIEW BEFORE ANSWERING) ===',
-          '请先使用 read_file 依次查看以下本轮附带图片，再结合图片内容返回 JSON：',
-          ...staged.files.map((p, idx) => `${idx + 1}. ${p}`),
+          staged.hasVideo
+            ? '=== ATTACHED MEDIA (USE read_file TO VIEW IMAGES/VIDEOS BEFORE ANSWERING) ==='
+            : '=== ATTACHED IMAGES (USE read_file TO VIEW BEFORE ANSWERING) ===',
+          staged.hasVideo
+            ? '请先使用 read_file 依次查看以下本轮附带的图片/视频文件（视频包含画面与原声），再结合内容返回 JSON：'
+            : '请先使用 read_file 依次查看以下本轮附带图片，再结合图片内容返回 JSON：',
+          ...staged.files.map((item, idx) => `${idx + 1}. [${item.kind === 'video' ? '视频' : '图片'}${item.name ? ' · ' + item.name : ''}] ${item.path}`),
         );
       }
       const prompt = blocks.join('\n');
-      const timeoutMs = lane === 'story' ? 180000 : 120000;
+      const timeoutMs = (lane === 'story' || staged.hasVideo) ? 180000 : 120000;
       await sendAsUser(win.conversationId, prompt, { model });
       const { text } = await waitForTurnReply(win.conversationId, beforeSteps, marker, { timeoutMs, signal });
 
@@ -398,26 +439,32 @@ export async function askAntigravityWindow({ lane = 'chat', kind = 'chat', model
   });
 }
 
-function findGeneratedImages(text, conversationId, sinceMs) {
+function findGeneratedImages(text, conversationId, sinceMs, { excludeDir = '', extraTexts = [] } = {}) {
+  const normExcl = excludeDir ? resolve(excludeDir).toLowerCase() : '';
+  const isExcluded = (p) => normExcl && resolve(p).toLowerCase().startsWith(normExcl);
   const candidates = [];
+  const textsToScan = [String(text ?? ''), ...extraTexts.map((t) => String(t ?? ''))];
   // 1. Parse JSON {"files":[...]} if returned
-  try {
-    const cleaned = String(text ?? '').replace(/^```(?:json)?\s*|\s*```$/gi, '').trim();
-    const obj = JSON.parse(cleaned);
-    if (Array.isArray(obj?.files)) {
-      for (const f of obj.files) if (typeof f === 'string' && f.trim()) candidates.push(f.trim());
-    } else if (typeof obj?.file === 'string' && obj.file.trim()) {
-      candidates.push(obj.file.trim());
+  for (const t of textsToScan) {
+    try {
+      const cleaned = t.replace(/^```(?:json)?\s*|\s*```$/gi, '').trim();
+      const obj = JSON.parse(cleaned);
+      if (Array.isArray(obj?.files)) {
+        for (const f of obj.files) if (typeof f === 'string' && f.trim()) candidates.push(f.trim());
+      } else if (typeof obj?.file === 'string' && obj.file.trim()) {
+        candidates.push(obj.file.trim());
+      }
+    } catch {}
+    // 2. Regex fallback for Windows/POSIX image paths (including file:/// URLs)
+    for (const m of t.matchAll(/(?:file:\/\/\/?)?([A-Za-z]:[\\/][^\s"'`<>|()[\]]+\.(?:png|jpg|jpeg|webp))/gi)) {
+      candidates.push(m[1]);
     }
-  } catch {}
-  // 2. Regex fallback for Windows/POSIX image paths mentioned in text
-  for (const m of String(text ?? '').matchAll(/([A-Za-z]:[\\/][^\s"'`<>|]+\.(?:png|jpg|jpeg|webp))/gi)) {
-    candidates.push(m[1]);
   }
-  const unique = [...new Set(candidates.map((p) => resolve(p)))].filter((p) => existsSync(p));
+  const unique = [...new Set(candidates.map((p) => resolve(p)))]
+    .filter((p) => !isExcluded(p) && existsSync(p) && statSync(p).size > 1024);
   if (unique.length) return unique;
 
-  // 3. Fallback: scan brain/<conversationId>/ for newly created image files
+  // 3. Fallback: scan brain/<conversationId>/ (excluding scratch/hunhe-creation) for newly created image files
   const brainDir = join(getPaths().appDataDir, 'brain', String(conversationId));
   if (existsSync(brainDir)) {
     const found = [];
@@ -426,8 +473,11 @@ function findGeneratedImages(text, conversationId, sinceMs) {
       try {
         for (const ent of readdirSync(d, { withFileTypes: true })) {
           const full = join(d, ent.name);
+          if (isExcluded(full)) continue;
           if (ent.isDirectory()) {
-            if (!ent.name.startsWith('.')) scan(full, depth + 1);
+            if (!ent.name.startsWith('.') && ent.name !== 'hunhe-creation' && ent.name !== 'hunhe-vision') {
+              scan(full, depth + 1);
+            }
           } else if (/\.(?:png|jpg|jpeg|webp)$/i.test(ent.name)) {
             const st = statSync(full);
             if (st.mtimeMs >= sinceMs && st.size > 1024) found.push({ full, mtime: st.mtimeMs });
@@ -456,7 +506,8 @@ export async function generateImageViaNanoBanana({ prompt, refs = [], resolution
     signal?.throwIfAborted?.();
     const jobTag = randomUUID().slice(0, 10);
     const marker = `[HH-IMG:${jobTag}]`;
-    const stageDir = join(getPaths().dataRoot, 'creation-staging', jobTag);
+    const win = await ensureWindow('image');
+    const stageDir = join(getPaths().appDataDir, 'brain', String(win.conversationId), 'scratch', 'hunhe-creation', jobTag);
     mkdirSync(stageDir, { recursive: true });
     const stagedRefs = [];
     try {
@@ -470,7 +521,6 @@ export async function generateImageViaNanoBanana({ prompt, refs = [], resolution
         stagedRefs.push({ index: i + 1, path: p, name: ref.name || `参考图${i + 1}`, label: ref.label || ref.kind || '参考图' });
       }
 
-      const win = await ensureWindow('image');
       const beforeSteps = stepCount(win.conversationId);
       const resLabel = String(resolution || '2k').toUpperCase();
       const ratioLabel = String(ratio || '1:1');
@@ -493,7 +543,32 @@ export async function generateImageViaNanoBanana({ prompt, refs = [], resolution
       ];
 
       await sendAsUser(win.conversationId, lines.join('\n'));
-      const { text } = await waitForTurnReply(win.conversationId, beforeSteps, marker, { timeoutMs: 240000, signal });
+      const callStartedAt = Date.now();
+      let resolvedFiles = [];
+      const { text } = await waitForTurnReply(win.conversationId, beforeSteps, marker, {
+        timeoutMs: 240000,
+        signal,
+        accept: ({ text: curText, systemMessages, sawSubagent, running }) => {
+          // Check both assistant final reply AND image-generator's SYSTEM_MESSAGE reply for generated image paths
+          const found = findGeneratedImages(curText, win.conversationId, callStartedAt - 5000, {
+            excludeDir: stageDir,
+            extraTexts: systemMessages,
+          });
+          if (found.length) {
+            resolvedFiles = found;
+            return { done: true, text: curText };
+          }
+          // If subagent returned a message AND parent finished idle with NO image path, report failure cleanly
+          if (sawSubagent && systemMessages.length > 0 && !running && curText && Date.now() - callStartedAt > 10000) {
+            return { done: true, error: 'Nano Banana 生图失败：' + (curText || systemMessages.at(-1) || '').slice(0, 200) };
+          }
+          // If no subagent was even invoked and parent went idle with text (refusal/error), stop waiting after 15s
+          if (!sawSubagent && !running && curText && Date.now() - callStartedAt > 15000) {
+            return { done: true, error: '生图窗口未调用 image-generator：' + curText.slice(0, 160) };
+          }
+          return false;
+        },
+      });
 
       const all = listAgWindows();
       if (all.image?.conversationId === win.conversationId) {
@@ -502,7 +577,9 @@ export async function generateImageViaNanoBanana({ prompt, refs = [], resolution
         saveAgWindows(all);
       }
 
-      const files = findGeneratedImages(text, win.conversationId, Date.now() - 250000);
+      const files = resolvedFiles.length
+        ? resolvedFiles
+        : findGeneratedImages(text, win.conversationId, callStartedAt - 5000, { excludeDir: stageDir });
       if (!files.length) {
         throw new Error('Nano Banana 未返回可用的生成图片路径：' + text.slice(0, 160));
       }

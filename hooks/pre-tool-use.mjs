@@ -1,15 +1,16 @@
 /**
- * Strict PreToolUse isolation hook for 魂核 0.2.23 Antigravity windows.
+ * Strict PreToolUse isolation & auto-permission hook for 魂核 0.2.23 Antigravity windows.
  *
  * - Normal workspace conversations (not registered in `<dataDir>/sessions.json`):
  *   pass-through immediately (`{}`).
  * - `ag-llm` windows (chat / logic / story / vision):
- *   ALLOW ONLY `read_file` targeting `<dataDir>/vision-staging/*` (for native vision);
- *   DENY ALL other tools (zero shell/write/edit/browser/MCP/subagent escape!).
+ *   ALLOW (with `permissionOverrides` so Antigravity never pops up a prompt) ONLY
+ *   `read_file` targeting this conversation's staged vision images;
+ *   DENY ALL destructive/host tools (shell/write/edit/browser/subagent) so it cannot break itself.
  * - `ag-image` windows (Nano Banana creation):
- *   ALLOW ONLY `invoke_subagent` with `TypeName === 'image-generator'` and
- *   `read_file` targeting `<dataDir>/creation-staging/*`;
- *   DENY ALL other tools!
+ *   ALLOW (with `permissionOverrides`) ONLY `invoke_subagent(TypeName="image-generator")`
+ *   and `read_file` targeting this conversation's staged creation refs;
+ *   DENY ALL other tools.
  */
 import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -35,6 +36,14 @@ function dataDir() {
   return resolve(base, profile);
 }
 
+function appDataDir() {
+  for (const key of ['ANTIGRAVITY_EXECUTABLE_DATA_DIR', 'ANTIGRAVITY_APP_DATA_DIR']) {
+    const val = String(process.env[key] ?? '').trim();
+    if (val && existsSync(val) && !/[\\/]sidecar_data[\\/]/i.test(val)) return resolve(val);
+  }
+  return resolve(join(homedir(), '.gemini', 'antigravity'));
+}
+
 function loadBound(conversationId) {
   if (!conversationId) return null;
   const dir = dataDir();
@@ -49,11 +58,29 @@ function loadBound(conversationId) {
   }
 }
 
+function cleanPathArg(raw) {
+  let s = String(raw ?? '').trim();
+  if ((s.startsWith('"') && s.endsWith('"')) || (s.startsWith("'") && s.endsWith("'"))) {
+    s = s.slice(1, -1).trim();
+  }
+  if (/^file:\/\//i.test(s)) {
+    try { s = decodeURIComponent(s.replace(/^file:\/\/\/?/i, '')); } catch {}
+  }
+  return s;
+}
+
 function isInsideDir(targetPath, allowedDir) {
   if (!targetPath || typeof targetPath !== 'string') return false;
   const t = normalize(resolve(targetPath)).toLowerCase();
   const a = normalize(resolve(allowedDir)).toLowerCase();
   return t.startsWith(a + '\\') || t.startsWith(a + '/');
+}
+
+function matchingAllowedDir(target, allowedDirs) {
+  for (const d of allowedDirs) {
+    if (isInsideDir(target, d)) return resolve(d);
+  }
+  return null;
 }
 
 async function main() {
@@ -72,14 +99,28 @@ async function main() {
   const role = String(entry.role || '');
   const tc = input.toolCall ?? input.tool_call ?? {};
   const toolName = String(tc.name ?? '').trim();
-  const args = tc.args ?? tc.arguments ?? {};
+  const rawArgs = tc.args ?? tc.arguments ?? {};
+  const args = typeof rawArgs === 'string'
+    ? (() => { try { return JSON.parse(rawArgs); } catch { return {}; } })()
+    : (rawArgs && typeof rawArgs === 'object' ? rawArgs : {});
+
+  const convBrainScratch = join(appDataDir(), 'brain', conversationId, 'scratch');
 
   if (role === 'ag-llm') {
     if (toolName === 'read_file') {
-      const target = String(args.Path ?? args.path ?? '');
-      const visionDir = join(dir, 'vision-staging');
-      if (isInsideDir(target, visionDir) && /\.(png|jpg|jpeg|webp|gif)$/i.test(target)) {
-        emit({ decision: 'allow' });
+      const target = cleanPathArg(args.Path ?? args.path ?? '');
+      const allowedRoot = matchingAllowedDir(target, [
+        join(convBrainScratch, 'hunhe-vision'),
+        join(dir, 'vision-staging'),
+      ]);
+      if (allowedRoot && /\.(png|jpe?g|webp|gif|bmp|mp4|mov|webm|m4v)$/i.test(target)) {
+        emit({
+          decision: 'allow',
+          permissionOverrides: [
+            `read_file(${allowedRoot})`,
+            `read_file(${resolve(target)})`,
+          ],
+        });
         return;
       }
     }
@@ -94,15 +135,27 @@ async function main() {
     if (toolName === 'invoke_subagent') {
       const typeName = String(args.TypeName ?? args.typeName ?? '').trim();
       if (typeName === 'image-generator') {
-        emit({ decision: 'allow' });
+        emit({
+          decision: 'allow',
+          permissionOverrides: ['invoke_subagent(image-generator)'],
+        });
         return;
       }
     }
     if (toolName === 'read_file') {
-      const target = String(args.Path ?? args.path ?? '');
-      const stagingDir = join(dir, 'creation-staging');
-      if (isInsideDir(target, stagingDir) && /\.(png|jpg|jpeg|webp)$/i.test(target)) {
-        emit({ decision: 'allow' });
+      const target = cleanPathArg(args.Path ?? args.path ?? '');
+      const allowedRoot = matchingAllowedDir(target, [
+        join(convBrainScratch, 'hunhe-creation'),
+        join(dir, 'creation-staging'),
+      ]);
+      if (allowedRoot && /\.(png|jpe?g|webp|gif|bmp|mp4|mov|webm|m4v)$/i.test(target)) {
+        emit({
+          decision: 'allow',
+          permissionOverrides: [
+            `read_file(${allowedRoot})`,
+            `read_file(${resolve(target)})`,
+          ],
+        });
         return;
       }
     }

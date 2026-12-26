@@ -11,7 +11,7 @@ export function speechConfig(path=process.env.SOUL_TTS_FILE){
   const fields={};
   for(const line of text.split(/\r?\n/)){
     const m=/^\s*(appid|access_token|speaker|speakers)\s*=\s*(.*)$/iu.exec(line);
-    if(m)fields[m[1].toLowerCase()]=m[2].trim();
+    if(m&&m[2].trim())fields[m[1].toLowerCase()]=m[2].trim();
   }
   const voices=[...new Set((fields.speakers||fields.speaker||'').match(/\bS_[a-zA-Z0-9]+\b/g)??[])];
   const app=fields.appid?.split(/\s/)[0],key=fields.access_token?.split(/\s/)[0];

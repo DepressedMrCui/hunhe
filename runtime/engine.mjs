@@ -77,12 +77,11 @@ export function engine(rt,{qqWaitMs}={}){
   let groupWake=validateWake(read(wakeFile,{...defaultWake,names}));
   const qq=onebot((text,ws,event)=>event.kind==='owner'?chat(text,ws,event.media,event):publicChats.receive(text,ws,event),
     report,{wake:groupWake,canSee:llm.canSee,waitMs:qqWaitMs,ownerActivity:()=>clock.activity()});
-  const prepareArt=ownerArt(rt.creation,qq,owner,report);
-  const style=socialTone({stateDir,bond:rt.bond,snapshot:()=>rt.stateCore.main.snapshot()});
-  const publicChats=social({ask:llm.ask,visual:llm.visual,book:friends,config:llm.qq,style,connected:ws=>qq.connection()===ws&&qq.status()==='已连接'});
-  // 旧档已有频道标记。仅主人共用长期记忆，短对话按发送窗口取用。
   const ownerRows=remote=>messages.filter(m=>m.role!=='probe'&&m.channel?.startsWith('QQ')===remote&&
     (!remote||m.owner===owner()));
+  const prepareArt=ownerArt(rt.creation,qq,owner,report,Date.now,{recentOwnerRows:ownerRows});
+  const style=socialTone({stateDir,bond:rt.bond,snapshot:()=>rt.stateCore.main.snapshot()});
+  const publicChats=social({ask:llm.ask,visual:llm.visual,book:friends,config:llm.qq,style,connected:ws=>qq.connection()===ws&&qq.status()==='已连接'});
   const status=()=>{const m=rt.modules.life.at().minute;return {phase:!automatic||!options.enabled?'disabled':busy||qq.ownerWaiting?'busy':m>=1410||m<390?'quiet':'countdown',remainingMs:clock.remaining()}};
   const api=rt.createPanelDispatcher({probe:{status,configure(input){options=probeOptions(input);clock.configure(options)}}});
   let rest=null;
@@ -230,7 +229,7 @@ export function engine(rt,{qqWaitMs}={}){
         const stickers=stickerPolicy(ownerRows(!!ws),plain||policy.mode==='requested'?[]:style.stickers());
         ctx.delivery=plain?{voice:'创作接话只回文字',sticker:'不发表情包'}:{voice:policy.rule,sticker:stickers.rule};
         trace=traceFor(ctx,ws?'主人私聊':'本地对话',turnId);
-        const submitArt=prompt=>rt.creation.submit({kind:'image',prompt,title:'主人点图 · '+ctx.time,deliver:!!ws},
+        const submitArt=prompt=>rt.creation.submit({kind:'image',prompt,requestText,title:'主人点图 · '+ctx.time,deliver:!!ws},
           {kind:'owner',id:event?.id??turnId,account:event?.account,photos:art.photos});
         // 先拟一句角色台词。只有创作确实受理才能说出口，拟稿失败也不阻断试穿。
         let out;
@@ -257,7 +256,7 @@ export function engine(rt,{qqWaitMs}={}){
             JSON.stringify({context:ctx,message:text,visual,classifyClothing:art?.classifyLater?true:undefined}),undefined,picture?.parts);
           if(picture?.parts){
             visual=visualHistory(picture,out);
-            if(!out.visualFailure)await art?.classifyLater?.(out.garments);
+            if(!out.visualFailure)await art?.classifyLater?.(out.garments,out.imageSummary);
           }
           const reply=checkFittingReply(out.reply,art);
           if(reply!==out.reply)out={reply,imagePrompt:out.imagePrompt};
@@ -283,7 +282,9 @@ export function engine(rt,{qqWaitMs}={}){
         if(change!==undefined&&change!==address.name){
           setAddress(change,ws?'QQ 私聊':'本地对话',address.revision);
         }
-        log('user',text,channel,{images,visual,turnId,transcripts:speech?.sources});logged=true;
+        const loggedImages=images?.filter(x=>x.kind!=='video');
+        const loggedVideos=images?.filter(x=>x.kind==='video');
+        log('user',text,channel,{...(loggedImages?.length?{images:loggedImages}:{}),...(loggedVideos?.length?{videos:loggedVideos}:{}),visual,turnId,transcripts:speech?.sources});logged=true;
         log('assistant',packet.reply,channel,{turnId,...sent});
         if(art?.draw&&!art.tryOn){
           const prompt=typeof out.imagePrompt==='string'&&out.imagePrompt.trim()?out.imagePrompt.trim().slice(0,1200):requestText;
